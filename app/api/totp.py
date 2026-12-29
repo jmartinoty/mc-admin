@@ -61,7 +61,8 @@ def verify(secret: str, code: str, *, at: float | None = None, window: int = 1) 
     if key is None:
         return False
     candidate = (code or "").strip()
-    if len(candidate) != _DIGITS or not candidate.isdigit():
+    # isascii : isdigit() accepte « ² » ou « ٣ », que compare_digest refuse en levant.
+    if len(candidate) != _DIGITS or not (candidate.isascii() and candidate.isdigit()):
         return False
     counter = int(time.time() if at is None else at) // _PERIOD
     for drift in range(-window, window + 1):

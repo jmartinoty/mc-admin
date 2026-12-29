@@ -4,6 +4,31 @@ Les versions suivent [semver](https://semver.org/lang/fr/). La série 0.x est
 une bêta publique : l'outil est utilisé en production chez son auteur, mais
 des morceaux annoncés manquent encore (voir la roadmap dans `docs/`).
 
+## v0.23.1 — 2026-12-30
+
+Aucune modification du Compose depuis la 0.23.0 : la mise à jour s'applique
+depuis le bouton habituel. Rouvrir le serveur avant, s'il est en maintenance.
+
+### Corrections
+
+- **La réouverture automatique pouvait être oubliée** si Docker ne répondait
+  pas un instant pendant une maintenance : le serveur restait fermé. L'heure
+  est maintenant conservée, y compris après un redémarrage de l'hôte.
+- **La réouverture ne se décale plus d'une heure** la nuit d'un changement
+  d'heure.
+- **Une maintenance ou un redémarrage quotidien prévu à 00:00 a bien lieu.**
+- **Une maintenance prévue aujourd'hui à une heure déjà passée est refusée**,
+  au lieu d'être acceptée puis supprimée sans rien dire.
+- **Fermer tout de suite remplace une fermeture déjà annoncée**, sans fausse
+  alerte ensuite.
+- **Un ban définitif n'est plus levé** par la fin d'un ban temporaire posé sur
+  le même pseudo écrit avec d'autres majuscules.
+- **La mise à jour de Minecraft est refusée pendant une restauration.**
+- **Deux sauvegardes prévues à la même heure ont lieu l'une après l'autre** ;
+  la seconde était notée comme faite sans avoir tourné.
+- Un code de double authentification en caractères spéciaux est refusé
+  normalement, sans erreur 500.
+
 ## v0.23.0 — 2026-12-30
 
 **Correctif de sécurité : cette version demande une modification du Compose.**

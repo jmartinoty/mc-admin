@@ -43,11 +43,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date as Date, datetime, timedelta
 
 from domain.errors import InvalidDuration, MaintenanceUnavailable, ServerUnavailable
 from domain.model import MaintenanceSession, MaintenanceStatus, Permission, ScheduledMaintenance, User
-from domain.services.base import _format_seconds
+from domain.services.base import _format_seconds, local_at
 
 # Laissé à Minecraft pour sauvegarder ses mondes avant le SIGKILL. Le défaut
 # docker (10 s) le tuait en pleine sauvegarde (spike 19/07/2026 : ~2 min
@@ -99,11 +99,10 @@ def next_reopen(after: datetime, hhmm: str) -> datetime:
     fermeture à 23:00 avec réouverture « 01:00 » rouvre le lendemain. Fonction
     pure, testée à part (le fuseau est celui de l'hôte, comme les autres
     heures saisies dans l'interface)."""
-    local = after.astimezone()
-    hour, minute = (int(part) for part in hhmm.split(":"))
-    candidate = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    if candidate <= local:
-        candidate += timedelta(days=1)
+    day = after.astimezone().date()
+    candidate = local_at(day, hhmm)
+    if candidate <= after:
+        candidate = local_at(day + timedelta(days=1), hhmm)
     return candidate
 
 
@@ -252,6 +251,7 @@ class MaintenanceMixin:
         )
 
         if grace_minutes <= 0:
+            self._drop_superseded_announcement(user)
             self._engage_maintenance(user, motd, kick, requested_by=user.username,
                                      message=clean_message, reopen_at=reopen_at)
             return
@@ -278,6 +278,24 @@ class MaintenanceMixin:
             f'phase=maintenance_scheduled delay="{delay_txt}" '
             f"requested_by={user.username} "
             f"operation_id=maintenance::{engage_at.isoformat()}",
+        )
+
+    def _drop_superseded_announcement(self, user: User) -> None:
+        """Une fermeture immédiate remplace celle qui était annoncée : sans ça,
+        l'annonce arrivait à échéance serveur déjà fermé, et concluait à tort à
+        un portier absent."""
+        pending = (
+            self._pending_maintenance.status()
+            if self._pending_maintenance is not None
+            else None
+        )
+        if pending is None:
+            return
+        self._pending_maintenance.cancel()
+        self._record(
+            user, Permission.MAINTENANCE, "allowed",
+            f"phase=maintenance_cancelled raison=fermeture-immediate "
+            f"requested_by={user.username} operation_id={pending.operation_id}",
         )
 
     def cancel_pending_maintenance(self, user: User) -> None:
@@ -525,6 +543,20 @@ class MaintenanceMixin:
                         "info", event="restart",
                     )
                 return
+            # Serveur déjà fermé entre-temps : l'annonce n'a plus d'objet.
+            # État illisible = on ne conclut rien, le tick suivant tranchera.
+            try:
+                already_closed = self._doorman is not None and self._doorman.is_running()
+            except Exception:  # noqa: BLE001
+                return
+            if already_closed:
+                self._pending_maintenance.cancel()
+                self._record(
+                    system_user, Permission.MAINTENANCE, "denied",
+                    f"phase=maintenance_blocked raison=deja-en-maintenance "
+                    f"requested_by={pending.requested_by} operation_id={pending.operation_id}",
+                )
+                return
             # Garde-fou « ne pas exécuter tant que joueurs connectés » : à
             # l'échéance, on ne déconnecte personne — la fermeture reste en
             # attente (jamais annulée) et s'engage dès le serveur vide.
@@ -635,6 +667,8 @@ class MaintenanceMixin:
                 raise InvalidDuration(f"date invalide : {date!r} (attendu AAAA-MM-JJ)") from exc
             if d < self._clock.now().astimezone().date():
                 raise InvalidDuration("date déjà passée")
+            if local_at(d, time_hhmm) <= self._clock.now():
+                raise InvalidDuration(f"heure déjà passée aujourd'hui : {time_hhmm}")
             clean_date = d.isoformat()
         else:  # weekly
             clean_weekdays = tuple(sorted({int(w) for w in weekdays if 0 <= int(w) <= 6}))
@@ -675,28 +709,25 @@ class MaintenanceMixin:
             if self._scheduled_maintenance is not None else []
         )
 
-    def _scheduled_target_today(
-        self, entry: ScheduledMaintenance, local_now: datetime
-    ) -> datetime | None:
-        """Échéance d'AUJOURD'HUI pour cette entrée, ou None si elle ne
-        s'applique pas ce jour (mauvais jour de semaine / autre date)."""
+    @staticmethod
+    def _scheduled_target_on(entry: ScheduledMaintenance, day: Date) -> datetime | None:
+        """Échéance du jour `day` pour cette entrée, ou None si elle ne
+        s'applique pas ce jour-là (mauvais jour de semaine / autre date)."""
+        if entry.kind == "once":
+            if entry.date != day.isoformat():
+                return None
+        elif entry.kind != "weekly" or day.weekday() not in entry.weekdays:
+            return None
         try:
-            hour, minute = (int(p) for p in entry.time_hhmm.split(":"))
+            return local_at(day, entry.time_hhmm)
         except (ValueError, TypeError):
             return None
-        if entry.kind == "once":
-            if entry.date != local_now.date().isoformat():
-                return None
-        elif entry.kind == "weekly":
-            if local_now.weekday() not in entry.weekdays:
-                return None
-        else:
-            return None
-        return local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
 
     def _tick_auto_reopen(self, system_user: User) -> None:
-        """Rouvre le serveur à l'heure retenue. Une session sans portier en
-        poste est périmée (réouverture faite ailleurs) : elle est effacée. Un
+        """Rouvre le serveur à l'heure retenue. Une session dont le
+        serveur TOURNE est périmée (réouverture faite ailleurs) : elle est
+        effacée. Portier absent mais serveur arrêté (NAS redémarré pendant la
+        maintenance) : l'heure est conservée, et honorée. Un
         échec de réouverture est déjà audité et notifié par `exit_maintenance` ;
         l'heure est alors oubliée, pour ne pas réessayer en boucle."""
         store = self._maintenance_session
@@ -706,10 +737,11 @@ class MaintenanceMixin:
             session = store.get()
             if session is None:
                 return
-            running = self._doorman.is_running()
+            reopened = (not self._doorman.is_running()
+                        and self._container.status().running)
         except Exception:  # noqa: BLE001 — état illisible : on réessaiera au tick suivant
             return
-        if not running:
+        if reopened:
             store.clear()
             return
         if session.reopen_at is None or self._clock.now() < session.reopen_at:
@@ -746,8 +778,8 @@ class MaintenanceMixin:
         try:
             if self._doorman.is_running():
                 return
-        except Exception:  # noqa: BLE001 — lecture Docker : on tente quand même
-            pass
+        except Exception:  # noqa: BLE001 — état inconnu : on réessaiera au tick suivant
+            return
         if self._restoring():
             return  # n'annonce rien pendant une restauration ; réessaie au tick suivant
         local_now = self._clock.now().astimezone()
@@ -756,15 +788,24 @@ class MaintenanceMixin:
             if entry.kind == "once" and entry.date and entry.date < today:
                 self._scheduled_maintenance.remove(entry.id)  # date passée : ménage
                 continue
-            target = self._scheduled_target_today(entry, local_now)
+            # Aujourd'hui ET demain : le préavis d'une fermeture à 00:00
+            # commence la veille. `last_fired` ne recule jamais (dates ISO
+            # comparables), une échéance de demain déjà armée compte donc
+            # aussi pour aujourd'hui.
+            fired = self._scheduled_maintenance.last_fired(entry.id) or ""
+            target = None
+            for day in (local_now.date(), local_now.date() + timedelta(days=1)):
+                due = self._scheduled_target_on(entry, day)
+                if due is None or fired >= day.isoformat():
+                    continue
+                if local_now >= due:
+                    self._scheduled_maintenance.mark_fired(entry.id, day.isoformat())  # fenêtre passée
+                    if entry.kind == "once":
+                        self._scheduled_maintenance.remove(entry.id)
+                    continue
+                target, target_day = due, day.isoformat()
+                break
             if target is None:
-                continue
-            if self._scheduled_maintenance.last_fired(entry.id) == today:
-                continue
-            if local_now >= target:
-                self._scheduled_maintenance.mark_fired(entry.id, today)  # fenêtre passée
-                if entry.kind == "once":
-                    self._scheduled_maintenance.remove(entry.id)
                 continue
             remaining = (target - local_now).total_seconds()
             if remaining > entry.lead_seconds:
@@ -774,7 +815,7 @@ class MaintenanceMixin:
                 # Ne pas annoncer aux joueurs une fermeture qui n'aura pas
                 # lieu. Marquée comme passée pour aujourd'hui : un seul audit
                 # et une seule notification, pas un par tick.
-                self._scheduled_maintenance.mark_fired(entry.id, today)
+                self._scheduled_maintenance.mark_fired(entry.id, target_day)
                 self._record(system_user, Permission.MAINTENANCE, "denied",
                              f"phase=maintenance_blocked raison=portier-inapte "
                              f"programmee={entry.time_hhmm}")
@@ -799,5 +840,5 @@ class MaintenanceMixin:
                 pass
             self._record(system_user, Permission.MAINTENANCE, "allowed",
                          f"maintenance programmée armée (à {entry.time_hhmm})")
-            self._scheduled_maintenance.mark_fired(entry.id, today)
+            self._scheduled_maintenance.mark_fired(entry.id, target_day)
             return  # une seule armée par tick

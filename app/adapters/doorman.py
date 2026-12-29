@@ -26,6 +26,12 @@ from .atomic_json import atomic_write_json, shared_path_lock
 from .docker_proxy import ensure_authorized
 
 
+def _is_absent(exc: Exception) -> bool:
+    """Le conteneur n'existe pas (404), par opposition à « Docker ne répond pas »."""
+    from docker.errors import NotFound  # import paresseux
+    return isinstance(exc, NotFound)
+
+
 class NotConfiguredDoorman:
     def engage(self, motd: str, kick: str) -> None:
         raise MaintenanceUnavailable(
@@ -121,8 +127,15 @@ class DockerDoorman:
             container = self._container()
         except UnauthorizedContainer:
             raise
-        except Exception:  # noqa: BLE001 — conteneur absent/proxy muet = pas en place
-            return False
+        except Exception as exc:  # noqa: BLE001 — traduit en erreur métier
+            if _is_absent(exc):
+                return False
+            # Proxy muet : l'état est INCONNU, pas « pas en poste ». Répondre
+            # False faisait oublier l'heure de réouverture automatique à la
+            # moindre coupure (revue du 30/12/2026). L'appelant décide.
+            raise MaintenanceUnavailable(
+                f"état du portier '{self._name}' illisible : {exc}"
+            ) from exc
         return getattr(container, "status", None) == "running"
 
     def prime(self, motd: str, kick: str) -> None:

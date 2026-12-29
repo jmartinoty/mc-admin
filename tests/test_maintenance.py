@@ -840,8 +840,9 @@ class TestReouvertureAutomatique(unittest.TestCase):
 
     def test_session_perimee_effacee_si_le_portier_est_releve_ailleurs(self):
         clock = MutableClock(_local(T0, "10:00"))
-        svc, _c, doorman, session, _a, _n = self._closed(clock)
+        svc, container, doorman, session, _a, _n = self._closed(clock)
         doorman.running = False                       # relevé hors de mc-admin
+        container.start()  # rouvert à la main, hors de mc-admin
         svc.tick_maintenance(MAINTENANCE_USER)
         self.assertIsNone(session.get())
 

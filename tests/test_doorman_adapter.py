@@ -6,6 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from docker.errors import NotFound
+
 from adapters.doorman import DockerDoorman, NotConfiguredDoorman
 from domain.errors import MaintenanceUnavailable, UnauthorizedContainer
 
@@ -36,7 +38,7 @@ class FakeContainers:
 
     def get(self, name):
         if name not in self._mapping:
-            raise KeyError(name)
+            raise NotFound(name)
         return self._mapping[name]
 
 

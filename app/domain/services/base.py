@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import threading
-from datetime import datetime
+from datetime import date, datetime, time
 
 from domain.errors import (
     BackupUnavailable,
@@ -76,6 +76,16 @@ from domain.ports import (
 
 # Format officiel des pseudos Minecraft. Validé avant TOUT envoi RCON.
 _PLAYER_NAME_RE = re.compile(r"^[A-Za-z0-9_]{3,16}$")
+
+
+def local_at(day: date, hhmm: str) -> datetime:
+    """`hhmm` le jour `day`, à l'heure de l'horloge murale de l'hôte.
+
+    Passe par une date NAÏVE pour que le décalage soit celui de CE jour-là :
+    `now.astimezone()` fige le décalage courant, et une échéance calculée
+    dessus par-dessus un changement d'heure tombait une heure à côté."""
+    hour, minute = (int(part) for part in hhmm.split(":"))
+    return datetime.combine(day, time(hour, minute)).astimezone()
 
 
 def _format_seconds(seconds: int) -> str:

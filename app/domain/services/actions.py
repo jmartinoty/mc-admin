@@ -25,6 +25,7 @@ from domain.model import (
 
 from domain.services.base import (
     _format_seconds,
+    local_at,
 )
 
 
@@ -393,13 +394,20 @@ class ActionsMixin:
         if cfg is None:
             return
         local_now = self._clock.now().astimezone()  # heure LOCALE du conteneur (TZ)
-        today = local_now.date().isoformat()
-        if self._recurring_restart.last_fired() == today:
-            return
-        hour, minute = (int(part) for part in cfg.time_hhmm.split(":"))
-        target = local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if local_now >= target:
-            self._recurring_restart.mark_fired(today)  # fenêtre passée : pas de rattrapage
+        # Aujourd'hui ET demain : le préavis d'un rendez-vous à 00:00 commence
+        # la veille. `last_fired` ne recule jamais (dates ISO comparables).
+        fired = self._recurring_restart.last_fired() or ""
+        target = None
+        for day in (local_now.date(), local_now.date() + timedelta(days=1)):
+            if fired >= day.isoformat():
+                continue
+            due = local_at(day, cfg.time_hhmm)
+            if local_now >= due:
+                self._recurring_restart.mark_fired(day.isoformat())  # fenêtre passée : pas de rattrapage
+                continue
+            target, target_day = due, day.isoformat()
+            break
+        if target is None:
             return
         remaining = (target - local_now).total_seconds()
         if remaining > cfg.lead_seconds:
@@ -415,7 +423,7 @@ class ActionsMixin:
                 pass
             self._record(system_user, Permission.RESTART, "allowed",
                          f"redémarrage récurrent armé pour {cfg.time_hhmm}")
-        self._recurring_restart.mark_fired(today)
+        self._recurring_restart.mark_fired(target_day)
 
     def start(self, user: User) -> None:
         """Démarrage du conteneur arrêté (moins sensible que STOP : permission dédiée)."""

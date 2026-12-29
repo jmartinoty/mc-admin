@@ -22,6 +22,13 @@ from adapters.atomic_json import (
 from domain.model import PendingUnban
 
 
+def _same_player(entry: dict, player: str) -> bool:
+    """Minecraft ignore la casse des pseudos : « steve » et « Steve » sont le
+    même joueur. Une comparaison exacte laissait vivre la levée programmée
+    d'un ban temporaire remplacé par un ban définitif."""
+    return str(entry.get("player") or "").casefold() == player.casefold()
+
+
 class JsonTempBans:
     def __init__(self, path: str) -> None:
         self._path = path
@@ -47,13 +54,13 @@ class JsonTempBans:
 
     def schedule(self, player: str, unban_at: datetime) -> None:
         with self._lock:
-            entries = [e for e in self._read(strict=True) if e.get("player") != player]
+            entries = [e for e in self._read(strict=True) if not _same_player(e, player)]
             entries.append({"player": player, "unban_at": unban_at.isoformat()})
             self._write(entries)
 
     def cancel(self, player: str) -> None:
         with self._lock:
-            entries = [e for e in self._read(strict=True) if e.get("player") != player]
+            entries = [e for e in self._read(strict=True) if not _same_player(e, player)]
             self._write(entries)
 
     def pending(self) -> list[PendingUnban]:

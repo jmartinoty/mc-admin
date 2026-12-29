@@ -15,6 +15,35 @@ fix, même hors release.
   fermée de noms ; l'app désigne désormais les conteneurs par leur nom.
   ⚠️ Demande une modification du Compose, APRÈS la mise à jour de l'image.
 
+Les suivants viennent aussi de la revue du 30/12, chacun reproduit par un test.
+
+- **La réouverture automatique était oubliée à la moindre coupure du proxy
+  Docker** (présent dans la 0.23.0). Un proxy muet était lu comme « portier
+  absent », ce qui effaçait l'heure retenue : serveur fermé sans fin. Fix :
+  un état illisible lève au lieu de répondre « non », et la session n'est
+  effacée que si le serveur tourne vraiment. L'heure survit donc aussi à un
+  redémarrage du NAS pendant la maintenance.
+- **Réouverture décalée d'une heure la nuit d'un changement d'heure.** Le
+  décalage horaire du soir était appliqué au lendemain. Fix : l'échéance est
+  calculée à l'horloge murale du jour visé (`local_at`).
+- **Un ban définitif pouvait être levé tout seul.** La levée d'un ban
+  temporaire de « Steve » survivait à un ban définitif de « steve ». Fix :
+  pseudos comparés sans tenir compte de la casse.
+- **La mise à jour de Minecraft était acceptée pendant une restauration.**
+  Fix : refus audité, que la confirmation « forcer » ne contourne pas.
+- **Une maintenance ou un redémarrage quotidien à 00:00 ne partait jamais**,
+  car le préavis commence la veille. Fix : l'échéance du lendemain est
+  examinée aussi.
+- **Une maintenance programmée aujourd'hui à une heure passée était acceptée
+  puis supprimée en silence.** Fix : refusée à la saisie.
+- **Deux profils de sauvegarde à la même heure : le second était marqué comme
+  fait sans avoir tourné.** Fix : il attend la fin du premier.
+- **Fermer tout de suite alors qu'une fermeture était annoncée** déclenchait
+  plus tard une fausse alerte « Portier absent ». Fix : la fermeture
+  immédiate remplace l'annonce.
+- **Un code 2FA en chiffres Unicode (« ² ») provoquait une erreur 500.** Fix :
+  refusé comme un code invalide.
+
 ## 2026-11-03
 
 - **Une sauvegarde lancée serveur arrêté échouait au bout d'une minute** —

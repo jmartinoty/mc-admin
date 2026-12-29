@@ -72,12 +72,21 @@ class UpdateMixin:
         # c'est une impossibilité technique, pas un jugement sur le risque.
         # (`is_running()` renvoie False si aucun portier n'est configuré : une
         # installation sans maintenance n'est jamais gênée.)
-        if self._doorman is not None and self._doorman.is_running():
+        # État illisible = refus aussi : sans Docker, la mise à jour échouerait.
+        if self._doorman is not None and self._doorman_engaged_or_unknown(self._doorman):
             self._record(user, Permission.UPDATE, "denied",
                          "bloqué : serveur en maintenance (le portier occupe son adresse)")
             raise UpdateUnavailable(
-                "Le serveur est en maintenance : le rouvrir avant de lancer la "
+                "Le serveur est en maintenance, ou son état est illisible : le rouvrir avant de lancer la "
                 "mise à jour (le portier occupe son adresse réseau)."
+            )
+
+        # Pendant une restauration, recréer le serveur le relancerait sur un
+        # monde à moitié remplacé. Comme ci-dessus, `force` n'y change rien.
+        if self._restore_in_progress():
+            self._record(user, Permission.UPDATE, "denied", "bloqué : restauration en cours")
+            raise UpdateUnavailable(
+                "Une restauration est en cours : réessayer une fois terminée."
             )
 
         players_unknown = False

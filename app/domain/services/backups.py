@@ -322,6 +322,14 @@ class BackupsMixin:
                         "info",
                     )
                 continue
+            # Un seul conteneur sert tous les profils : s'il travaille encore,
+            # l'échéance reste DUE et partira au passage suivant, au lieu
+            # d'être marquée comme faite sans avoir tourné.
+            try:
+                if self._profile_backup.is_running():
+                    return
+            except Exception:  # noqa: BLE001 - état inconnu : ne pas avancer le planning
+                return
             self._backup_profiles.mark_run(profile.id, now)  # AVANT : pas de rafale si erreur
             try:
                 self._trigger_profile_backup_locked(system_user, profile.id)

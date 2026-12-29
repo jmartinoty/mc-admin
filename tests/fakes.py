@@ -216,11 +216,13 @@ class FakeContainer:
         if self._fail:
             raise RuntimeError("proxy 500")
         self.starts += 1
+        self._running = True
 
     def stop(self, timeout=None) -> None:
         if self._fail:
             raise RuntimeError("proxy 500")
         self.stops += 1
+        self._running = False
         self.stop_timeouts.append(timeout)  # la maintenance en passe un long
 
 
