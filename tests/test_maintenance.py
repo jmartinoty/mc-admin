@@ -15,6 +15,7 @@ from __future__ import annotations
 import unittest
 from datetime import datetime, timedelta, timezone
 
+from adapters.maintenance_session import InMemoryMaintenanceSession
 from adapters.maintenance_state import InMemoryPendingMaintenance
 from adapters.pending_restore import InMemoryPendingRestore
 from adapters.restart_schedule import InMemoryRestartSchedule
@@ -24,6 +25,8 @@ from domain.services import AdminService
 from domain.services.maintenance import (
     MAINTENANCE_STOP_TIMEOUT_SECONDS,
     build_maintenance_messages,
+    next_reopen,
+    reopen_label,
 )
 from maintenance_scheduler import MAINTENANCE_USER, MaintenanceScheduler
 
@@ -57,7 +60,7 @@ VIEWER = User(
 
 def _service(*, doorman=None, container=None, game=None, audit=None, clock=None,
              pending=None, scheduled_maintenance=None, notifier=None,
-             worker_integrity=None, pending_restore=None):
+             worker_integrity=None, pending_restore=None, session=None):
     return AdminService(
         game=game or FakeGame(),
         container=container or FakeContainer(),
@@ -79,6 +82,7 @@ def _service(*, doorman=None, container=None, game=None, audit=None, clock=None,
         scheduled_maintenance=scheduled_maintenance,
         worker_integrity=worker_integrity,
         pending_restore=pending_restore,
+        maintenance_session=session if session is not None else InMemoryMaintenanceSession(),
     )
 
 
@@ -741,3 +745,186 @@ class TestRestaurationExclusive(unittest.TestCase):
         self.assertIsNone(svc._pending_maintenance.status())
         self.assertEqual(game.said, [])
         self.assertIsNone(store.last_fired("e1"))              # réessaiera après la restauration
+
+
+def _local(moment, hhmm):
+    """L'instant local `hhmm` du même jour que `moment` (fuseau de l'hôte)."""
+    hour, minute = (int(x) for x in hhmm.split(":"))
+    return moment.astimezone().replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+
+class TestHeureDeReouverture(unittest.TestCase):
+    """Fonctions pures : la prochaine occurrence de l'heure, et le texte lu
+    par les joueurs."""
+
+    def test_plus_tard_le_meme_jour(self):
+        close = _local(T0, "10:00")
+        self.assertEqual(next_reopen(close, "14:30"), _local(T0, "14:30"))
+        self.assertEqual(reopen_label(close, next_reopen(close, "14:30")), "14:30")
+
+    def test_heure_deja_passee_donc_lendemain(self):
+        close = _local(T0, "23:00")
+        reopen = next_reopen(close, "01:00")
+        self.assertEqual(reopen, _local(T0, "01:00") + timedelta(days=1))
+        self.assertEqual(reopen_label(close, reopen), "demain 01:00")
+
+    def test_meme_heure_que_la_fermeture_donc_lendemain(self):
+        close = _local(T0, "14:30")
+        self.assertEqual(next_reopen(close, "14:30"), close + timedelta(days=1))
+
+
+class TestReouvertureAutomatique(unittest.TestCase):
+    """P1 (revue UX du 03/11/2026) : « Retour prévu » n'était qu'un texte —
+    une maintenance, même programmée chaque semaine, restait fermée jusqu'à
+    un clic sur « Rouvrir ». L'heure saisie est désormais appliquée."""
+
+    def _closed(self, clock, hhmm="14:30", **kw):
+        container, doorman, session = FakeContainer(), FakeDoorman(), InMemoryMaintenanceSession()
+        audit, notifier = RecordingAudit(), FakeNotifier()
+        svc = _service(container=container, doorman=doorman, clock=clock, session=session,
+                       audit=audit, notifier=notifier, **kw)
+        svc.enter_maintenance(OWNER, message="Migration", reopen_hhmm=hhmm)
+        return svc, container, doorman, session, audit, notifier
+
+    def test_la_fermeture_retient_heure_et_message(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        _svc, _c, doorman, session, audit, _n = self._closed(clock)
+        kept = session.get()
+        self.assertEqual(kept.reopen_at, _local(T0, "14:30"))
+        self.assertEqual((kept.message, kept.requested_by), ("Migration", "jeremy"))
+        motd, kick = doorman.consignes[0]
+        self.assertIn("14:30", motd)                  # le retour annoncé est l'heure appliquée
+        self.assertIn("14:30", kick)
+        self.assertIn("reopen=14:30", audit.entries[-1].detail)
+
+    def test_le_serveur_rouvre_a_l_heure(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, container, doorman, session, audit, notifier = self._closed(clock)
+        clock.moment = _local(T0, "14:29")
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertTrue(doorman.running)              # pas avant l'heure
+        clock.moment = _local(T0, "14:30")
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertFalse(doorman.running)
+        self.assertEqual(container.starts, 1)
+        self.assertIsNone(session.get())
+        self.assertIn("reopen=auto", audit.entries[-1].detail)
+        self.assertIn("automatique", notifier.sent[-1][1])
+
+    def test_reouverture_manuelle_par_defaut(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, container, doorman, session, _a, _n = self._closed(clock, hhmm="")
+        self.assertIsNone(session.get().reopen_at)
+        clock.moment = _local(T0, "23:59")
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertTrue(doorman.running)
+        self.assertEqual(container.starts, 0)
+
+    def test_heure_invalide_refusee_sans_rien_fermer(self):
+        container = FakeContainer()
+        svc = _service(container=container)
+        with self.assertRaises(InvalidDuration):
+            svc.enter_maintenance(OWNER, reopen_hhmm="25:00")
+        self.assertEqual(container.stops, 0)
+
+    def test_pas_de_reouverture_pendant_une_restauration(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        restore = InMemoryPendingRestore()
+        svc, container, doorman, _s, _a, _n = self._closed(clock, pending_restore=restore)
+        restore.set(PendingRestore(filename="w.tar.gz", requested_by="jeremy",
+                                   deadline=_local(T0, "16:00")))
+        clock.moment = _local(T0, "14:31")
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertTrue(doorman.running)
+        self.assertEqual(container.starts, 0)
+
+    def test_session_perimee_effacee_si_le_portier_est_releve_ailleurs(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, _c, doorman, session, _a, _n = self._closed(clock)
+        doorman.running = False                       # relevé hors de mc-admin
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertIsNone(session.get())
+
+    def test_echec_de_reouverture_ne_reessaie_pas_en_boucle(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, container, doorman, session, audit, _n = self._closed(clock)
+        doorman.fail_release = True
+        clock.moment = _local(T0, "14:30")
+        svc.tick_maintenance(MAINTENANCE_USER)
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertEqual(doorman.releases, 1)         # une seule tentative
+        self.assertIsNone(session.get().reopen_at)     # l'heure est oubliée…
+        self.assertTrue(any("maintenance_auto_reopen_failed" in e.detail for e in audit.entries))
+
+    def test_changer_l_heure_en_cours_de_maintenance(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, _c, doorman, session, audit, _n = self._closed(clock)
+        svc.set_maintenance_reopen(OWNER, "16:00")
+        self.assertEqual(session.get().reopen_at, _local(T0, "16:00"))
+        self.assertIn("16:00", doorman.primed[-1][1])  # les joueurs lisent la nouvelle heure
+        self.assertIn("reopen=16:00", audit.entries[-1].detail)
+        svc.set_maintenance_reopen(OWNER, "")         # repasser en manuel
+        self.assertIsNone(session.get().reopen_at)
+        self.assertEqual(session.get().message, "Migration")
+
+    def test_changer_l_heure_hors_maintenance_refuse(self):
+        with self.assertRaises(MaintenanceUnavailable):
+            _service().set_maintenance_reopen(OWNER, "16:00")
+
+    def test_changer_l_heure_exige_le_droit_maintenance(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, *_ = self._closed(clock)
+        with self.assertRaises(PermissionDenied):
+            svc.set_maintenance_reopen(VIEWER, "16:00")
+
+    def test_l_accueil_montre_la_session(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        svc, *_ = self._closed(clock)
+        status = svc.maintenance_status(VIEWER)       # visible de tous
+        self.assertEqual(status.session.reopen_at, _local(T0, "14:30"))
+        self.assertEqual(status.session.message, "Migration")
+
+    def test_fermeture_annoncee_transporte_l_heure(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        session = InMemoryMaintenanceSession()
+        svc = _service(clock=clock, session=session)
+        svc.enter_maintenance(OWNER, grace_minutes=10, reopen_hhmm="11:00")
+        clock.moment = _local(T0, "10:10") + timedelta(seconds=1)
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertEqual(session.get().reopen_at, _local(T0, "11:00"))
+
+    def test_fenetre_depassee_pendant_le_report_annule_la_fermeture(self):
+        clock = MutableClock(_local(T0, "10:00"))
+        game, container = FakeGame(players=[Player("alice")]), FakeContainer()
+        svc = _service(clock=clock, game=game, container=container)
+        svc.enter_maintenance(OWNER, grace_minutes=5, defer_if_players=True, reopen_hhmm="10:30")
+        clock.moment = _local(T0, "10:06")
+        svc.tick_maintenance(MAINTENANCE_USER)        # joueurs : reportée
+        game._players = []
+        clock.moment = _local(T0, "10:31")            # vidé APRÈS l'heure de réouverture
+        svc.tick_maintenance(MAINTENANCE_USER)
+        self.assertEqual(container.stops, 0)          # on ne ferme pas pour rouvrir aussitôt
+        self.assertIsNone(svc._pending_maintenance.status())
+        self.assertIn("annulée", game.said[-1])
+
+    def test_maintenance_programmee_avec_reouverture(self):
+        clock = MutableClock(_local(T0, "03:57"))
+        wd = clock.now().astimezone().weekday()
+        store = FakeScheduledMaintenance(entries=[
+            ScheduledMaintenance(id="e1", kind="weekly", time_hhmm="04:00", weekdays=(wd,),
+                                 lead_seconds=300, reopen_hhmm="04:20"),
+        ])
+        session = InMemoryMaintenanceSession()
+        svc = _service(clock=clock, doorman=FakeDoorman(running=False),
+                       scheduled_maintenance=store, session=session)
+        svc.tick_maintenance(MAINTENANCE_USER)
+        pending = svc._pending_maintenance.status()
+        self.assertEqual(pending.reopen_at, _local(T0, "04:20"))
+        self.assertIn("04:20", pending.motd)
+
+    def test_programmation_refuse_une_reouverture_a_la_meme_heure(self):
+        store = FakeScheduledMaintenance(entries=[])
+        svc = _service(scheduled_maintenance=store)
+        with self.assertRaises(InvalidDuration):
+            svc.add_scheduled_maintenance(OWNER, kind="weekly", time_hhmm="04:00",
+                                          weekdays=(0,), reopen_hhmm="04:00")

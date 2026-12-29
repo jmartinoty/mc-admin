@@ -8,6 +8,8 @@ from pathlib import Path
 from adapters.restore import DockerRestoreTrigger, NotConfiguredRestore
 from domain.errors import RestoreUnavailable, UnauthorizedContainer
 
+from tests.fakes import FakeDockerApi
+
 
 class FakeRestoreContainer:
     def __init__(self, name="mc-restore", status="exited", exit_code=0):
@@ -33,6 +35,7 @@ class FakeContainers:
 class FakeClient:
     def __init__(self, mapping):
         self.containers = FakeContainers(mapping)
+        self.api = FakeDockerApi(mapping)
 
 
 class TestDockerRestoreTrigger(unittest.TestCase):

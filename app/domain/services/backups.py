@@ -196,6 +196,31 @@ class BackupsMixin:
         with self._backup_restore_lock:
             return self._trigger_profile_backup_locked(user, profile_id)
 
+    def _server_offline_reason(self) -> str:
+        """Pourquoi une sauvegarde ne peut pas partir maintenant, ou "" si elle
+        le peut. L'outil de sauvegarde demande au serveur, par RCON, de
+        suspendre l'écriture du monde pendant la copie : serveur arrêté, en
+        maintenance ou encore en démarrage, il attend une minute puis
+        abandonne (constaté le 02/11/2026). Mieux vaut le dire avant."""
+        doorman = getattr(self, "_doorman", None)
+        try:
+            if doorman is not None and doorman.is_running():
+                return "le serveur est en maintenance : la sauvegarde reprendra à sa réouverture"
+        except Exception:  # noqa: BLE001 — état du portier illisible : on teste le jeu
+            pass
+        try:
+            self._game.list_players()
+        except Exception:  # noqa: BLE001
+            return ("le serveur n'est pas en ligne (arrêté, ou en train de démarrer) : "
+                    "la sauvegarde a besoin qu'il réponde")
+        return ""
+
+    def backup_block_reason(self, user: User) -> str:
+        """Raison d'indisponibilité des sauvegardes, pour griser les boutons
+        AVANT le clic (lecture, non auditée)."""
+        self._authorize(user, Permission.BACKUP_TRIGGER)
+        return self._server_offline_reason()
+
     def _trigger_profile_backup_locked(
         self,
         user: User,
@@ -205,6 +230,11 @@ class BackupsMixin:
             raise BackupUnavailable(
                 "sauvegarde indisponible pendant une restauration"
             )
+        offline = self._server_offline_reason()
+        if offline:
+            self._record(user, Permission.BACKUP_TRIGGER, "denied",
+                         f"phase=backup_refused raison=serveur-hors-ligne profile={profile_id}")
+            raise BackupUnavailable(offline)
         try:
             if self._restore_safety_backup.is_running():
                 raise BackupUnavailable(
@@ -269,10 +299,28 @@ class BackupsMixin:
         except Exception:  # noqa: BLE001 - état inconnu : ne pas avancer le planning
             return
         now = self._clock.now()
+        offline: str | None = None
         for profile in self._backup_profiles.list_profiles():
             if not profile.enabled:
                 continue
             if not self._profile_due(profile, now):
+                continue
+            # Serveur hors ligne à l'échéance : la sauvegarde est REPORTÉE (pas
+            # marquée comme faite), elle partira à son retour — signalée une
+            # seule fois par profil et par jour.
+            if offline is None:
+                offline = self._server_offline_reason()
+            if offline:
+                key = f"backup::{profile.id}::{now.astimezone().date().isoformat()}"
+                if key not in self._deferred_ops_announced:
+                    self._deferred_ops_announced.add(key)
+                    self._record(system_user, Permission.BACKUP_TRIGGER, "denied",
+                                 f"phase=backup_deferred raison=serveur-hors-ligne profile={profile.id}")
+                    self._notify.notify(
+                        "Sauvegarde automatique reportée",
+                        f"« {profile.name} » : {offline}. Elle partira dès le retour du serveur.",
+                        "info",
+                    )
                 continue
             self._backup_profiles.mark_run(profile.id, now)  # AVANT : pas de rafale si erreur
             try:
@@ -495,6 +543,14 @@ class BackupsMixin:
         pending_maintenance = getattr(self, "_pending_maintenance", None)
         if pending_maintenance is not None and pending_maintenance.status() is not None:
             issues.append("une fermeture pour maintenance est annoncée : l'annuler ou attendre qu'elle soit terminée")
+        if not any("maintenance" in issue for issue in issues):
+            # La sauvegarde de sécurité qui précède la restauration a les mêmes
+            # besoins qu'une sauvegarde : le dire ici plutôt qu'après une minute.
+            try:
+                self._game.list_players()
+            except Exception:  # noqa: BLE001
+                issues.append("le serveur doit être en ligne : la sauvegarde de sécurité "
+                              "qui précède la restauration en a besoin")
         if check_archive:
             issues.extend(self._restore_archive_issues(filename))
 

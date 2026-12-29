@@ -135,7 +135,8 @@ class DockerAppUpdater:
             ensure_authorized(getattr(container, "name", self._name), self._name)
             if getattr(container, "status", None) == "running":
                 raise UpdateUnavailable("une mise à jour de mc-admin est déjà en cours")
-            container.start()
+            # Par NOM : le proxy refuse les ID (CLAUDE.md §7.1).
+            self._get_client().api.start(self._name)
         except (UnauthorizedContainer, UpdateUnavailable):
             raise
         except Exception as exc:  # noqa: BLE001 — traduit en erreur métier

@@ -53,7 +53,7 @@
       <span class="check-dot" aria-hidden="true">{{ "✓" if d.configured else "•" }}</span>
       <b>{{ d.name }}</b>
       <span class="muted">— {{ d.image or "image masquée par le proxy" }} · {{ d.state }}{% if d.configured %} · déjà administré{% endif %}</span>
-      {% if not d.configured %}
+      {% if not d.configured and not servers %}
       <button type="button" class="txtbtn js-detected-add" data-name="{{ d.name }}">Ajouter</button>
       {% endif %}
     </li>
@@ -62,8 +62,12 @@
 </section>
 {% endif %}
 
+{# Un seul serveur administré pour l'instant : proposer d'en ajouter un
+   second ne servait à rien (revue UX du 03/11/2026). La section revient
+   quand aucun serveur n'est configuré (premier lancement). #}
+{% if not servers %}
 <section class="card">
-  <h2>Ajouter un serveur <span class="bc-sub">mode Docker — le mode sans Docker arrive en V7</span></h2>
+  <h2>Ajouter un serveur</h2>
   <form method="post" action="/actions/servers/add" class="server-add-form" id="serverAddForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="inline sched-form">
@@ -90,6 +94,7 @@
     <button class="small">Enregistrer</button>
   </form>
 </section>
+{% endif %}
 {% endblock %}
 
 {% block page_scripts %}

@@ -9,6 +9,8 @@ from pathlib import Path
 from adapters.doorman import DockerDoorman, NotConfiguredDoorman
 from domain.errors import MaintenanceUnavailable, UnauthorizedContainer
 
+from tests.fakes import FakeDockerApi
+
 
 class FakeDoormanContainer:
     def __init__(self, name="mc-doorman", status="exited", stop_sticks=False):
@@ -41,6 +43,7 @@ class FakeContainers:
 class FakeClient:
     def __init__(self, mapping):
         self.containers = FakeContainers(mapping)
+        self.api = FakeDockerApi(mapping)
 
 
 def _adapter(container, config_path, **kwargs):

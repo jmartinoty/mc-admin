@@ -6,6 +6,8 @@ import unittest
 from adapters.op_levels import DockerOpLevelsApply
 from domain.errors import OpLevelsUnavailable, UnauthorizedContainer
 
+from tests.fakes import FakeDockerApi
+
 
 class FakeContainer:
     def __init__(self, name="mc-op-levels", status="exited", exit_code=0):
@@ -29,6 +31,7 @@ class FakeContainers:
 class FakeClient:
     def __init__(self, mapping):
         self.containers = FakeContainers(mapping)
+        self.api = FakeDockerApi(mapping)
 
 
 class TestDockerOpLevelsApply(unittest.TestCase):

@@ -37,7 +37,8 @@ class DockerBackupTrigger:
             if getattr(container, "status", None) == "running":
                 # Une sauvegarde one-shot est déjà en cours : on n'en empile pas.
                 return BackupResult(started=False, detail="une sauvegarde est déjà en cours")
-            container.start()
+            # Par NOM : le proxy refuse les ID (CLAUDE.md §7.1).
+            self._get_client().api.start(self._name)
         except UnauthorizedContainer:
             raise
         except Exception as exc:  # noqa: BLE001 — traduit en erreur métier

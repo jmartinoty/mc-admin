@@ -8,7 +8,11 @@
 {% endif %}
 <div data-vitals="state">
   {% if status %}
-  {% if game_state == "starting" %}
+  {% if game_state == "maintenance" %}
+  <span class="pill warn"><span class="led"></span>en maintenance</span>
+  {% elif game_state == "restoring" %}
+  <span class="pill warn"><span class="led"></span>restauration en cours</span>
+  {% elif game_state == "starting" %}
   <span class="pill warn"><span class="led"></span>démarrage en cours</span>
   {% elif game_state == "unreachable" %}
   <span class="pill warn"><span class="led"></span>en ligne · jeu injoignable</span>

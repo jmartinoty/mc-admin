@@ -1571,7 +1571,7 @@ class TestGameSettingsCard(ApiTestBase):
         self.game._available = False
         self.login("jeremy", "owner-pw")
         page = self.client.get("/").text
-        self.assertIn("Le jeu ne répond pas", page)
+        self.assertIn("Le jeu ne répond plus", page)   # serveur allumé, jeu muet : vraie panne
         self.assertIn("JEU-90", page)
 
 
@@ -2666,7 +2666,7 @@ class TestDegradedDashboard(ApiTestBase):
         self.game._available = False                          # le jeu ne répond pas
         self.login("jeremy", "owner-pw")
         page = self.client.get("/").text
-        self.assertIn("Le jeu ne répond pas", page)
+        self.assertIn("Le jeu ne répond plus", page)
         self.assertIn("docs/codes.md#jeu-90", page)
 
 
@@ -4095,3 +4095,132 @@ class TestRubriquesDuMenu(ApiTestBase):
             with self.subTest(titre=titre):
                 self.assertIn(titre, groupes_affiches,
                               f"la rubrique « {titre} » s'affiche sans aucune entrée")
+
+
+@unittest.skipUnless(HAS_HTTP_STACK, "fastapi/httpx requis")
+class MaintenanceFixture(ApiTestBase):
+    """Socle : portier, annonce, session et programmations branchés."""
+
+    def setUp(self):
+        super().setUp()
+        from adapters.maintenance_session import InMemoryMaintenanceSession
+        from adapters.maintenance_state import InMemoryPendingMaintenance
+        from tests.fakes import FakeDoorman, FakeScheduledMaintenance
+        self.doorman = FakeDoorman()
+        self.session_store = InMemoryMaintenanceSession()
+        self.service._doorman = self.doorman
+        self.service._pending_maintenance = InMemoryPendingMaintenance()
+        self.service._maintenance_session = self.session_store
+        self.service._scheduled_maintenance = FakeScheduledMaintenance(entries=[])
+
+    def _close(self, reopen_at="23:59", message="Migration du monde"):
+        self.login("jeremy", "owner-pw")
+        return self.client.post("/actions/maintenance", data={
+            "message": message, "grace_minutes": "0", "reopen_at": reopen_at,
+            "csrf_token": self.page_csrf()})
+
+
+@unittest.skipUnless(HAS_HTTP_STACK, "fastapi/httpx requis")
+class TestMaintenanceUI(MaintenanceFixture):
+    """Accueil de maintenance (revue UX du 03/11/2026, P1-P2) : la
+    réouverture saisie est appliquée, et tout le monde voit pourquoi et
+    jusqu'à quand le serveur est fermé."""
+
+    def test_le_dialogue_propose_une_heure_de_reouverture(self):
+        self.login("jeremy", "owner-pw")
+        page = self.client.get("/").text
+        self.assertIn('name="reopen_at"', page)
+        self.assertNotIn('name="until"', page)           # plus de « retour prévu » en texte libre
+
+    def test_fermer_avec_reouverture_automatique(self):
+        res = self._close()
+        self.assertEqual(res.status_code, 303)
+        self.assertTrue(self.doorman.running)
+        self.assertEqual(self.session_store.get().reopen_at.astimezone().strftime("%H:%M"), "23:59")
+        page = self.client.get("/").text
+        self.assertIn("Fermé pour maintenance", page)
+        self.assertIn("« Migration du monde »", page)
+        self.assertIn("Réouverture automatique à", page)
+        self.assertIn("23:59", page)
+        self.assertIn("Rouvrir maintenant", page)
+
+    def test_un_compte_en_lecture_voit_pourquoi_mais_ne_peut_rien_changer(self):
+        self._close()
+        self.client.post("/logout", data={"csrf_token": self.page_csrf()})
+        self.login("sam", "friend-pw")
+        page = self.client.get("/").text
+        self.assertIn("« Migration du monde »", page)
+        self.assertIn("23:59", page)
+        self.assertNotIn("Rouvrir maintenant", page)
+        self.assertNotIn("/actions/maintenance/reopen", page)
+
+    def test_changer_puis_retirer_l_heure_de_reouverture(self):
+        self._close()
+        self.client.post("/actions/maintenance/reopen",
+                         data={"reopen_at": "22:00", "csrf_token": self.page_csrf()})
+        self.assertEqual(self.session_store.get().reopen_at.astimezone().strftime("%H:%M"), "22:00")
+        self.client.post("/actions/maintenance/reopen",
+                         data={"reopen_at": "", "csrf_token": self.page_csrf()})
+        self.assertIsNone(self.session_store.get().reopen_at)
+        self.assertIn("Réouverture manuelle", self.client.get("/").text)
+
+    def test_heure_invalide_affiche_un_code(self):
+        self._close()
+        self.client.post("/actions/maintenance/reopen",
+                         data={"reopen_at": "99:99", "csrf_token": self.page_csrf()})
+        self.assertIn("SRV-08", self.client.get("/").text)
+
+    def test_maintenance_programmee_avec_reouverture(self):
+        self.login("jeremy", "owner-pw")
+        self.client.post("/actions/scheduled-maintenance/add", data={
+            "kind": "weekly", "weekdays": "0", "time_hhmm": "04:00", "reopen_hhmm": "04:20",
+            "lead_seconds": "300", "csrf_token": self.page_csrf()})
+        page = self.client.get("/").text
+        self.assertIn("→ <b>04:20</b>", page)
+
+
+@unittest.skipUnless(HAS_HTTP_STACK, "fastapi/httpx requis")
+class TestEtatsHonnetes(MaintenanceFixture):
+    """P5-P6 (revue UX du 03/11/2026) : une fermeture voulue n'est pas une
+    panne, et un bouton qui ne peut pas réussir est grisé avec sa raison."""
+
+    def test_en_maintenance_ni_erreur_ni_commande_inutile(self):
+        self._close()
+        self.game._available = False                     # RCON fermé, comme en vrai
+        page = self.client.get("/").text
+        self.assertNotIn("JEU-90", page)                 # plus d'encart d'erreur
+        self.assertIn("en maintenance", page)            # pastille d'état
+        self.assertIn("Les commandes du serveur reviennent à sa réouverture", page)
+        self.assertIn("Les réglages reviennent quand le serveur est en ligne", page)
+
+    def test_demarrage_en_cours_n_est_pas_une_panne(self):
+        from datetime import datetime, timezone
+        self.container.started_at = datetime.now(timezone.utc)
+        self.game._available = False
+        self.login("jeremy", "owner-pw")
+        page = self.client.get("/").text
+        self.assertIn("Démarrage en cours", page)
+        self.assertNotIn("JEU-90", page)
+
+    def test_fragment_polle_affiche_aussi_la_maintenance(self):
+        self._close()
+        frag = self.client.get("/fragments/vitals").text
+        self.assertIn("en maintenance", frag)
+
+    def test_sauvegarde_grisee_avec_sa_raison_serveur_hors_ligne(self):
+        self.game._available = False
+        self.login("jeremy", "owner-pw")
+        page = self.client.get("/backups").text
+        self.assertIn("Sauvegardes en attente", page)
+        self.assertIn("disabled title=", page)
+
+    def test_pas_d_ajout_de_serveur_tant_qu_un_seul_est_gere(self):
+        self.login("jeremy", "owner-pw")
+        page = self.client.get("/servers").text
+        self.assertNotIn("Ajouter un serveur", page)
+        self.assertNotIn('class="txtbtn js-detected-add"', page)   # pas de bouton « Ajouter »
+        self.assertNotIn('id="serverAddForm"', page)
+        self.assertNotIn("V7", page)                     # plus de vocabulaire de roadmap
+        self.servers.servers = []                        # premier lancement
+        page = self.client.get("/servers").text
+        self.assertIn("Ajouter un serveur", page)

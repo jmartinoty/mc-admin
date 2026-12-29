@@ -168,3 +168,33 @@ class ConsigneTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConsigneRelueTest(unittest.TestCase):
+    """mc-admin peut changer l'heure de retour pendant la maintenance : le
+    portier relit sa consigne quand le fichier change, sans être relancé (ce
+    qui libérerait l'adresse du serveur, même un instant)."""
+
+    def test_nouvelle_consigne_servie_au_visiteur_suivant(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "doorman.json"
+            path.write_text(json.dumps({"motd": "retour 14:30", "kick": "14:30"}))
+            server = DoormanServer("127.0.0.1", 0, "retour 14:30", "14:30",
+                                   config_file=str(path))
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                path.write_text(json.dumps({"motd": "retour 16:00", "kick": "16:00"}))
+                import os
+                stat = os.stat(path)  # mtime explicitement différent (horloges grossières)
+                os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+                sock = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+                with sock:
+                    sock.settimeout(5)
+                    sock.sendall(_handshake(next_state=1))
+                    sock.sendall(b"\x01\x00")
+                    status = _read_prefixed_json(_read_packet(sock))
+                self.assertEqual(status["description"]["text"], "retour 16:00")
+            finally:
+                server.close()
+                thread.join(timeout=2)

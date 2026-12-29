@@ -199,9 +199,15 @@ def handle_client(sock: socket.socket, motd: str, kick: str) -> None:
 
 
 class DoormanServer:
-    def __init__(self, host: str, port: int, motd: str, kick: str) -> None:
+    def __init__(self, host: str, port: int, motd: str, kick: str,
+                 config_file: str | None = None) -> None:
         self._motd = motd
         self._kick = kick
+        # Consigne RELUE dès que son fichier change : mc-admin peut modifier
+        # l'heure de retour annoncée pendant la maintenance sans relancer le
+        # portier (qui libérerait l'adresse, même un instant).
+        self._config_file = config_file
+        self._config_mtime = self._mtime()
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._listener.bind((host, port))
@@ -212,12 +218,27 @@ class DoormanServer:
     def port(self) -> int:
         return self._listener.getsockname()[1]
 
+    def _mtime(self) -> float | None:
+        if not self._config_file:
+            return None
+        try:
+            return os.stat(self._config_file).st_mtime_ns
+        except OSError:
+            return None
+
+    def _refresh_consigne(self) -> None:
+        mtime = self._mtime()
+        if mtime is not None and mtime != self._config_mtime:
+            self._config_mtime = mtime
+            self._motd, self._kick = load_consigne(self._config_file)
+
     def serve_forever(self) -> None:
         while not self._closed.is_set():
             try:
                 client, _peer = self._listener.accept()
             except OSError:
                 return  # listener fermé (arrêt demandé)
+            self._refresh_consigne()
             threading.Thread(
                 target=handle_client,
                 args=(client, self._motd, self._kick),
@@ -237,7 +258,7 @@ def main() -> int:
     port = int(os.environ.get("DOORMAN_PORT", "25565"))
     motd, kick = load_consigne(config_file)
 
-    server = DoormanServer("0.0.0.0", port, motd, kick)
+    server = DoormanServer("0.0.0.0", port, motd, kick, config_file=config_file)
 
     def _terminate(_signum, _frame):
         server.close()

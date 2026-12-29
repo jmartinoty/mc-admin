@@ -14,7 +14,7 @@
 #
 # Modèle de sécurité (résumé) :
 # - mc-admin ne touche JAMAIS le socket Docker : il passe par mc-socket-proxy
-#   (whitelist minimale : lister/inspecter + start/stop/restart, rien d'autre) ;
+#   (lister/inspecter + start/stop/restart sur une liste fermée de noms) ;
 # - les opérations privilégiées (sauvegarde, restauration, mise à jour) sont
 #   des conteneurs one-shot dédiés, inertes au repos, démarrés à la demande ;
 #   mc-admin leur écrit une consigne validée dans ./data, jamais de commande.
@@ -41,6 +41,7 @@ services:
       DOCKER_HOST: "tcp://mc-socket-proxy:2375"
       # Le serveur piloté se choisit dans l'UI (page Serveurs) au premier
       # lancement — pas besoin de variable MINECRAFT_CONTAINER.
+      # Son nom doit être celui de MC_CONTAINER (.env), sinon le proxy refuse.
       MC_PROFILE_BACKUP_CONTAINER: "mc-backup-profile"
       MC_RESTORE_SAFETY_BACKUP_CONTAINER: "mc-backup-safety"
       MC_UPDATER_CONTAINER: "mc-updater"
@@ -109,36 +110,34 @@ services:
     networks:
       - mc_map_internal
 
-  # SEUL conteneur qui touche le socket Docker en permanence — lecture seule,
-  # whitelist minimale, jamais exposé sur l'hôte.
+  # SEUL conteneur qui touche le socket Docker en permanence, jamais exposé sur
+  # l'hôte. Il n'accepte que des méthodes, chemins et NOMS précis : create, exec,
+  # update, delete… sont refusés. Le serveur Minecraft y est désigné par
+  # MC_CONTAINER (.env) : le même nom que celui choisi dans l'interface.
   mc-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
     container_name: mc-socket-proxy
     restart: unless-stopped
-    environment:
-      CONTAINERS: "1"
-      ALLOW_START: "1"
-      ALLOW_STOP: "1"
-      ALLOW_RESTARTS: "1"
-      POST: "1"
-      EXEC: "0"
-      IMAGES: "0"
-      VOLUMES: "0"
-      NETWORKS: "0"
-      INFO: "0"
-      AUTH: "0"
-      SECRETS: "0"
-      SWARM: "0"
-      SERVICES: "0"
-      TASKS: "0"
-      NODES: "0"
-      PLUGINS: "0"
-      SYSTEM: "0"
-      CONFIGS: "0"
+    # Groupe propriétaire du socket sur l'hôte (voir .env.example)
+    user: "65534:${DOCKER_GID:?DOCKER_GID manquant dans .env - voir .env.example}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    command:
+      - "-listenip=0.0.0.0"         # réseau interne seulement (pas de `ports:`)
+      - "-allowfrom=mc-admin"       # seul client accepté sur ce réseau
+      # Lecture : version, liste et inspection. Ni logs, ni fichiers, ni events.
+      - '-allowGET=(/v[0-9.]+)?/(version|_ping|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json)'
+      # Actions, par NOM. Une expression = une action ; tout le reste est refusé.
+      - '-allowPOST=(/v[0-9.]+)?/containers/(${MC_CONTAINER:-minecraft}|mc-doorman|mc-backup-profile|mc-backup-safety|mc-restore|mc-op-levels|mc-updater|mc-admin-updater)/start'
+      - '-allowPOST=(/v[0-9.]+)?/containers/(${MC_CONTAINER:-minecraft}|mc-doorman)/stop'
+      - '-allowPOST=(/v[0-9.]+)?/containers/${MC_CONTAINER:-minecraft}/restart'
     volumes:
+      # `:ro` protège le fichier du socket, PAS l'API : c'est le filtre qui protège.
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
-      - mc_admin_internal
+      - mc_admin_internal           # pas de `ports:` → jamais exposé sur l'hôte
 
   # Sauvegardes des profils : conteneur GÉNÉRIQUE one-shot. mc-admin écrit la
   # consigne (destination + contenu) dans ./data/backup-profile.env puis le

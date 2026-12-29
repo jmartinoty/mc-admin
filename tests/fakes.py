@@ -161,6 +161,31 @@ class FakeGame:
         return f"Set the time to {moment}"
 
 
+class FakeDockerApi:
+    """API bas niveau de docker-py : agit par NOM, comme l'exige le proxy.
+
+    Tout autre identifiant (l'ID qu'enverrait `container.start()`) est refusé,
+    pour qu'un retour en arrière fasse échouer les tests et pas la production.
+    """
+
+    def __init__(self, mapping) -> None:
+        self._mapping = mapping
+
+    def _get(self, name):
+        if name not in self._mapping:
+            raise AssertionError(f"le proxy refuserait « {name} » : nom attendu")
+        return self._mapping[name]
+
+    def start(self, name):
+        self._get(name).start()
+
+    def stop(self, name, **kwargs):
+        self._get(name).stop(**kwargs)
+
+    def restart(self, name):
+        self._get(name).restart()
+
+
 class FakeContainer:
     def __init__(self, running=True, fail=False, name="minecraft", health=None, started_at=None):
         self._running = running

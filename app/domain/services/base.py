@@ -44,6 +44,7 @@ from domain.ports import (
     Clock,
     ContainerPort,
     DoormanPort,
+    MaintenanceSessionPort,
     GamePort,
     LogPort,
     MetricsPort,
@@ -163,6 +164,7 @@ class ServiceCore:
         restore: RestorePort | None = None,
         doorman: DoormanPort | None = None,
         pending_maintenance: PendingMaintenancePort | None = None,
+        maintenance_session: MaintenanceSessionPort | None = None,
         recurring_restart: RecurringRestartPort | None = None,
         scheduled_maintenance: ScheduledMaintenancePort | None = None,
         pending_restore: PendingRestorePort | None = None,
@@ -205,6 +207,8 @@ class ServiceCore:
         self._incidents = incidents
         self._doorman = doorman
         self._pending_maintenance = pending_maintenance
+        # None = pas de réouverture automatique (installation sans portier).
+        self._maintenance_session = maintenance_session
         self._pending_restore = pending_restore
         self._player_stats = player_stats
         # None = suivi des faits de jeu absent (installs anciennes, tests qui

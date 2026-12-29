@@ -275,6 +275,26 @@ class PendingMaintenance:
     # Garde-fou : si vrai, la fermeture est REPORTÉE tant que des joueurs sont
     # connectés (le tick attend le serveur vide au lieu de les déconnecter).
     defer_if_players: bool = False
+    # Repris par la session de maintenance au moment de la fermeture.
+    message: str = ""
+    reopen_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class MaintenanceSession:
+    """Une maintenance EN COURS telle que mc-admin la connaît : qui l'a
+    ouverte, quand, pour quoi, et quand la refermer. Le portier, lui, ne
+    connaît que le texte à afficher aux joueurs.
+
+    Persistée, contrairement à l'annonce (PendingMaintenance) : une fois le
+    serveur fermé, perdre l'heure de réouverture au redémarrage de mc-admin
+    laisserait le serveur fermé sans que personne ne l'ait voulu.
+    `reopen_at` absent = réouverture manuelle (bouton « Rouvrir »)."""
+
+    engaged_at: datetime
+    requested_by: str
+    message: str = ""
+    reopen_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -290,6 +310,7 @@ class MaintenanceStatus:
     pending: PendingMaintenance | None = None
     motd: str = ""
     restoring: bool = False
+    session: MaintenanceSession | None = None   # maintenance en cours seulement
 
 
 @dataclass(frozen=True)
@@ -519,6 +540,7 @@ class ScheduledMaintenance:
     message: str = ""
     until: str = ""
     defer_if_players: bool = False
+    reopen_hhmm: str = ""            # "04:20" — réouverture automatique ; vide = manuelle
 
 
 @dataclass(frozen=True)

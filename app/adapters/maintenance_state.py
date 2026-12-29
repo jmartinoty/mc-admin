@@ -36,6 +36,8 @@ class InMemoryPendingMaintenance:
         kick: str,
         total_seconds: float,
         defer_if_players: bool = False,
+        message: str = "",
+        reopen_at: datetime | None = None,
     ) -> None:
         with self._lock:
             self._state = PendingMaintenance(
@@ -45,6 +47,8 @@ class InMemoryPendingMaintenance:
                 kick=kick,
                 operation_id=f"maintenance::{engage_at.isoformat()}",
                 defer_if_players=defer_if_players,
+                message=message,
+                reopen_at=reopen_at,
             )
             self._announced = {t for t in self._thresholds if t > total_seconds}
 

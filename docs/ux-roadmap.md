@@ -25,6 +25,20 @@ restent autoritaires.
 | UX-6 | Chronologie des sauvegardes | Les archives sont regroupées par jour, lisibles sur mobile, avec type, intégrité, taille et actions. | Implémenté — validation navigateur en attente |
 | UX-11 | Accessibilité | Navigation clavier, focus visible, titres de page, dialogues nommés, zones live, réduction des animations et structure HTML valide. | Implémenté — validation navigateur en attente |
 
+## Lot UX 2026-11 — maintenance utile (revue du 03/11/2026)
+
+Propositions maquettées (P1-P8) et arbitrées par Jeremy : lot 1 retenu.
+
+| ID | Proposition | Résultat attendu | État |
+| --- | --- | --- | --- |
+| P1 | Réouverture automatique | L'heure saisie à la fermeture (ou dans une maintenance programmée) rouvre le serveur ; modifiable en cours ; survit à un redémarrage de mc-admin | Implémenté — staging |
+| P2 | Accueil de maintenance | Message, depuis quand, par qui, réouverture et délai restant, visibles de tous ; actions réservées au droit Maintenance | Implémenté — staging |
+| P3 | Agir pendant la maintenance | Sauvegarde à froid ; restaurer sans rouvrir | Ajusté, en attente de décision : la sauvegarde à froid demande un outil dédié et une modification du Compose ; la vérification d'une restauration exige Minecraft sur son adresse (quelques minutes joignable) |
+| P5 | Boutons honnêtes | Un geste impossible est grisé avec sa raison ; sauvegarde refusée ou reportée serveur hors ligne ; pas d'ajout de serveur tant qu'un seul est géré | Implémenté — staging |
+| P6 | États, pas erreurs | Maintenance, restauration, démarrage, arrêt : lignes d'état neutres ; JEU-90 réservé à la vraie panne | Implémenté — staging |
+| P4 | Séquences programmées | Fermer → actions → rouvrir | Lot 2, après P3 |
+| P7, P8 | Accueil court, langage clair | Voir les maquettes | Lot 3 |
+
 ## Contrats par proposition
 
 ### UX-1 - Centre d'activité

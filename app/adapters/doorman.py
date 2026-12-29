@@ -84,7 +84,8 @@ class DockerDoorman:
                 raise MaintenanceUnavailable("le portier est déjà en place")
             # La consigne est écrite AVANT le start : le portier la lit au démarrage.
             self._write_consigne(motd, kick)
-            container.start()
+            # Par NOM : le proxy refuse les ID (CLAUDE.md §7.1).
+            self._get_client().api.start(self._name)
         except (UnauthorizedContainer, MaintenanceUnavailable):
             raise
         except Exception as exc:  # noqa: BLE001 — traduit en erreur métier
@@ -96,7 +97,7 @@ class DockerDoorman:
         try:
             container = self._container()
             if getattr(container, "status", None) == "running":
-                container.stop(timeout=10)
+                self._get_client().api.stop(self._name, timeout=10)
             deadline = self._monotonic() + self._release_timeout
             while True:
                 container = self._container()

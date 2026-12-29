@@ -1389,3 +1389,18 @@ a.err-code-link:hover { color: var(--accent-strong); border-color: var(--accent)
 .metric-lien:hover { border-color: var(--accent); }
 .metric-lien:hover .metric-name { color: var(--accent-strong); }
 .metric-lien:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- Maintenance en cours (accueil, revue UX du 03/11/2026) ---- */
+.maintenance-card { border-color: rgba(224, 163, 74, .45); }
+.maintenance-card .maint-message { margin: .35rem 0 .2rem; }
+.maint-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin-top: .6rem; }
+.maint-actions form { margin: 0; }
+.maint-reopen { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; font-size: .88rem; }
+.maint-reopen label { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
+.maint-reopen input[type="time"] { width: auto; margin: 0; padding: .3rem .45rem; }
+.maint-reopen .muted { font-size: .8rem; }
+.state-line { color: var(--muted); font-size: .9rem; margin: .5rem 0 0; }
+.card .state-line + .metrics { margin-top: .6rem; }
+/* Préavis des maintenances programmées : « préavis 10 min » tronqué en
+   « préavi » dans la largeur fixe des petits menus (vu le 03/11/2026). */
+.recurring-row .mini-select { width: auto; }

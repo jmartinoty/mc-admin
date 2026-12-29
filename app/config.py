@@ -14,7 +14,7 @@ import yaml
 from domain.rbac import build_roles, build_users
 
 # Version affichée dans l'UI et attendue par le tag git de release (vX.Y.Z).
-APP_VERSION = "0.22.1"
+APP_VERSION = "0.23.0"
 # Dépôt public — source des releases pour le bouton MAJ.
 APP_REPO = "jmartinoty/mc-admin"
 
@@ -63,6 +63,7 @@ class Settings:
     doorman_config_file: str = "/data/doorman.json"
     recurring_restart_file: str = "/data/recurring_restart.json"
     scheduled_maintenance_file: str = "/data/scheduled_maintenance.json"
+    maintenance_session_file: str = "/data/maintenance_session.json"
     backup_schedule_file: str = "/data/backup_schedule.json"
     # Vide = canal désactivé (comme MC_BACKUP_CONTAINER absent).
     discord_webhook_url: str = ""
@@ -167,6 +168,7 @@ class Settings:
             doorman_config_file=env.get("DOORMAN_CONFIG_FILE", "/data/doorman.json"),
             recurring_restart_file=env.get("RECURRING_RESTART_FILE", "/data/recurring_restart.json"),
             scheduled_maintenance_file=env.get("SCHEDULED_MAINTENANCE_FILE", "/data/scheduled_maintenance.json"),
+            maintenance_session_file=env.get("MAINTENANCE_SESSION_FILE", "/data/maintenance_session.json"),
             backup_schedule_file=env.get("BACKUP_SCHEDULE_FILE", "/data/backup_schedule.json"),
             discord_webhook_url=env.get("DISCORD_WEBHOOK_URL", ""),
             telegram_bot_token=env.get("TELEGRAM_BOT_TOKEN", ""),
@@ -577,6 +579,7 @@ def build_service(settings: Settings):
     )
 
     from adapters.doorman import DockerDoorman, NotConfiguredDoorman
+    from adapters.maintenance_session import JsonMaintenanceSession
     from adapters.maintenance_state import InMemoryPendingMaintenance
     doorman = (
         DockerDoorman(settings.mc_doorman_container, settings.doorman_config_file)
@@ -661,6 +664,9 @@ def build_service(settings: Settings):
         restore=restore,
         doorman=doorman,
         pending_maintenance=InMemoryPendingMaintenance(),
+        # Sans portier, pas de maintenance — donc rien à rouvrir.
+        maintenance_session=(JsonMaintenanceSession(settings.maintenance_session_file)
+                             if settings.mc_doorman_container else None),
         recurring_restart=JsonRecurringRestart(settings.recurring_restart_file),
         scheduled_maintenance=JsonScheduledMaintenance(settings.scheduled_maintenance_file),
         pending_restore=InMemoryPendingRestore(),

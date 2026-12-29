@@ -19,7 +19,7 @@
 <span class="muted">version du jeu indisponible <a class="err-code err-code-link" href="{{ docs_code_url('MAJ-90') }}" target="_blank" rel="noopener" title="En savoir plus">MAJ-90</a></span>
 {%- else -%}
 <span class="k">version</span> <b>{{ update.current_version or "?" }}</b>
-{% if game_state %}<span class="badge" title="le jeu ne répond pas encore">vérification…</span>{% elif update.update_available %}<span class="badge ko">{{ update.latest_version ~ " disponible" if update.latest_version else "màj dispo" }}</span>{% else %}<span class="badge ok">à jour</span>{% endif %}
+{% if game_state in ("maintenance", "restoring") %}{# fermé : rien à vérifier #}{% elif game_state %}<span class="badge" title="le jeu ne répond pas encore">vérification…</span>{% elif update.update_available %}<span class="badge ko">{{ update.latest_version ~ " disponible" if update.latest_version else "màj dispo" }}</span>{% else %}<span class="badge ok">à jour</span>{% endif %}
 {% if update.changelog_url %}<a href="{{ update.changelog_url }}" target="_blank" rel="noopener">changelog ↗</a>{% endif %}
 {%- endif -%}
 {%- endmacro %}

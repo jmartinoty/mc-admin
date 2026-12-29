@@ -126,36 +126,30 @@ services:
     networks:
       - mc_map_internal
 
-  # Proxy Docker : SEUL conteneur qui touche le socket, et en LECTURE SEULE.
-  # Whitelist MINIMALE : lister/inspecter + start/stop/restart. Rien d'autre.
-  # ⚠️ Le proxy filtre par CATÉGORIE d'API, pas par nom de conteneur — c'est
-  #    l'app (MINECRAFT_CONTAINER) qui refuse toute autre cible. Cf. CLAUDE.md §7.
+  # Proxy Docker : SEUL conteneur permanent qui touche le socket. Il n'accepte
+  # que des méthodes, chemins et NOMS précis (liste fermée) ; create, exec,
+  # update, delete… sont refusés. Nouveau conteneur à piloter = l'ajouter ici.
+  # Vérifié par scripts/bench_socket_proxy.py. Cf. CLAUDE.md §7.
   mc-socket-proxy:
-    image: tecnativa/docker-socket-proxy:latest
+    image: wollomatic/socket-proxy:1.14.0@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
     container_name: mc-socket-proxy
     restart: unless-stopped
-    environment:
-      CONTAINERS: "1"               # GET list/inspect (état du conteneur)
-      ALLOW_START: "1"              # POST /containers/{id}/start
-      ALLOW_STOP: "1"               # POST /containers/{id}/stop
-      ALLOW_RESTARTS: "1"           # POST /containers/{id}/restart
-      POST: "1"                     # requis pour autoriser les POST ci-dessus
-      # Tout le reste explicitement refusé :
-      EXEC: "0"
-      IMAGES: "0"
-      VOLUMES: "0"
-      NETWORKS: "0"
-      INFO: "0"
-      AUTH: "0"
-      SECRETS: "0"
-      SWARM: "0"
-      SERVICES: "0"
-      TASKS: "0"
-      NODES: "0"
-      PLUGINS: "0"
-      SYSTEM: "0"
-      CONFIGS: "0"
+    user: "65534:0"                  # nobody ; groupe du socket sur le NAS = 0
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    command:
+      - "-listenip=0.0.0.0"         # réseau interne seulement (pas de `ports:`)
+      - "-allowfrom=mc-admin"       # seul client accepté sur ce réseau
+      # Lecture : version, liste et inspection. Ni logs, ni fichiers, ni events.
+      - '-allowGET=(/v[0-9.]+)?/(version|_ping|containers/json|containers/[a-zA-Z0-9][a-zA-Z0-9_.-]*/json)'
+      # Actions, par NOM. Une expression = une action ; tout le reste est refusé.
+      - '-allowPOST=(/v[0-9.]+)?/containers/(minecraft|mc-doorman|mc-backup-profile|mc-backup-safety|mc-restore|mc-op-levels|mc-updater|mc-admin-updater)/start'
+      - '-allowPOST=(/v[0-9.]+)?/containers/(minecraft|mc-doorman)/stop'
+      - '-allowPOST=(/v[0-9.]+)?/containers/minecraft/restart'
     volumes:
+      # `:ro` protège le fichier du socket, PAS l'API : c'est le filtre qui protège.
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
       - mc_admin_internal           # pas de `ports:` → jamais exposé sur l'hôte

@@ -56,6 +56,7 @@ class JsonScheduledMaintenance:
                     lead_seconds=lead if isinstance(lead, int) and lead > 0 else 300,
                     message=str(raw.get("message") or ""),
                     until=str(raw.get("until") or ""),
+                    reopen_hhmm=str(raw.get("reopen_hhmm") or ""),
                     defer_if_players=bool(raw.get("defer_if_players", False)),
                 )
             )
@@ -77,6 +78,7 @@ class JsonScheduledMaintenance:
                 "lead_seconds": entry.lead_seconds,
                 "message": entry.message,
                 "until": entry.until,
+                "reopen_hhmm": entry.reopen_hhmm,
                 "defer_if_players": entry.defer_if_players,
             })
             data["entries"] = entries

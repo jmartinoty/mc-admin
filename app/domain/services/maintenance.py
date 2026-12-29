@@ -42,10 +42,11 @@ cas que les joueurs vivent exactement comme un redémarrage long.
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 from domain.errors import InvalidDuration, MaintenanceUnavailable, ServerUnavailable
-from domain.model import MaintenanceStatus, Permission, ScheduledMaintenance, User
+from domain.model import MaintenanceSession, MaintenanceStatus, Permission, ScheduledMaintenance, User
 from domain.services.base import _format_seconds
 
 # Laissé à Minecraft pour sauvegarder ses mondes avant le SIGKILL. Le défaut
@@ -90,6 +91,31 @@ def build_maintenance_messages(message: str, until: str = "") -> tuple[str, str]
     return motd, kick
 
 
+_HHMM_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def next_reopen(after: datetime, hhmm: str) -> datetime:
+    """Prochaine occurrence LOCALE de `hhmm` strictement après `after` : une
+    fermeture à 23:00 avec réouverture « 01:00 » rouvre le lendemain. Fonction
+    pure, testée à part (le fuseau est celui de l'hôte, comme les autres
+    heures saisies dans l'interface)."""
+    local = after.astimezone()
+    hour, minute = (int(part) for part in hhmm.split(":"))
+    candidate = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if candidate <= local:
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def reopen_label(close_at: datetime, reopen_at: datetime) -> str:
+    """« 14:30 », ou « demain 14:30 » si la réouverture tombe le lendemain de
+    la fermeture — c'est le « retour prévu » que lisent les joueurs."""
+    local_reopen = reopen_at.astimezone()
+    if local_reopen.date() != close_at.astimezone().date():
+        return f"demain {local_reopen:%H:%M}"
+    return f"{local_reopen:%H:%M}"
+
+
 def _unfit_message(issues: list[str]) -> str:
     return ("le portier de maintenance ne peut pas prendre le relais, le serveur "
             "reste ouvert — " + " ; ".join(issues))
@@ -114,11 +140,19 @@ class MaintenanceMixin:
             if self._pending_maintenance is not None
             else None
         )
+        restoring = active and self._restoring()
+        session = None
+        if active and not restoring and self._maintenance_session is not None:
+            try:
+                session = self._maintenance_session.get()
+            except Exception:  # noqa: BLE001 — affichage : sans détail plutôt qu'en erreur
+                session = None
         return MaintenanceStatus(
             active=active,
             pending=pending,
             motd=pending.motd if pending is not None else "",
-            restoring=active and self._restoring(),
+            restoring=restoring,
+            session=session,
         )
 
     def _restoring(self) -> bool:
@@ -148,6 +182,20 @@ class MaintenanceMixin:
         except Exception:  # noqa: BLE001 — contrôle illisible = invérifiable
             return []
 
+    def _check_reopen_hhmm(self, reopen_hhmm: str) -> str:
+        """Heure de réouverture saisie : vide (manuelle) ou HH:MM valide, et
+        seulement si la session peut être retenue au-delà d'un redémarrage."""
+        reopen_hhmm = (reopen_hhmm or "").strip()
+        if not reopen_hhmm:
+            return ""
+        if not _HHMM_RE.match(reopen_hhmm):
+            raise InvalidDuration(f"heure de réouverture invalide : {reopen_hhmm!r} (attendu HH:MM)")
+        if self._maintenance_session is None:
+            raise MaintenanceUnavailable(
+                "réouverture automatique indisponible sur cette installation"
+            )
+        return reopen_hhmm
+
     def enter_maintenance(
         self,
         user: User,
@@ -156,13 +204,19 @@ class MaintenanceMixin:
         until: str = "",
         grace_minutes: float = 0.0,
         defer_if_players: bool = False,
+        reopen_hhmm: str = "",
     ) -> None:
         """Ferme le serveur, soit tout de suite, soit après un délai de grâce
         annoncé in-game (avertissements dégressifs par `tick_maintenance`).
 
         `defer_if_players` (uniquement avec un délai de grâce) : la fermeture
         est reportée tant que des joueurs sont connectés — le tick attend le
-        serveur vide au lieu de les déconnecter à l'échéance."""
+        serveur vide au lieu de les déconnecter à l'échéance.
+
+        `reopen_hhmm` (« 14:30 ») : réouverture AUTOMATIQUE à cette heure, la
+        prochaine après la fermeture ; c'est aussi le « retour prévu » affiché
+        aux joueurs. Vide = réouverture manuelle, et `until` reste alors un
+        simple texte pour les joueurs."""
         self._authorize(user, Permission.MAINTENANCE)
         if self._doorman is None:
             raise MaintenanceUnavailable(
@@ -170,6 +224,7 @@ class MaintenanceMixin:
             )
         if grace_minutes < 0:
             raise InvalidDuration(f"délai invalide : {grace_minutes}min (doit être >= 0)")
+        reopen_hhmm = self._check_reopen_hhmm(reopen_hhmm)
         # Avant le test « déjà en maintenance » : pendant une restauration, le
         # portier en poste est le SIEN, et le message serait faux.
         if self._restoring():
@@ -188,12 +243,17 @@ class MaintenanceMixin:
                          f"requested_by={user.username}")
             raise MaintenanceUnavailable(_unfit_message(unfit))
 
+        close_at = self._clock.now() + timedelta(minutes=max(grace_minutes, 0.0))
+        reopen_at = next_reopen(close_at, reopen_hhmm) if reopen_hhmm else None
+        clean_message = self._sanitize_reason(message)
         motd, kick = build_maintenance_messages(
-            self._sanitize_reason(message), self._sanitize_reason(until)
+            clean_message,
+            reopen_label(close_at, reopen_at) if reopen_at else self._sanitize_reason(until),
         )
 
         if grace_minutes <= 0:
-            self._engage_maintenance(user, motd, kick, requested_by=user.username)
+            self._engage_maintenance(user, motd, kick, requested_by=user.username,
+                                     message=clean_message, reopen_at=reopen_at)
             return
 
         if self._pending_maintenance is None:
@@ -204,6 +264,7 @@ class MaintenanceMixin:
         self._pending_maintenance.schedule(
             engage_at, user.username, motd, kick, grace_minutes * 60,
             defer_if_players=defer_if_players,
+            message=clean_message, reopen_at=reopen_at,
         )
         delay_txt = _format_seconds(int(grace_minutes * 60))
         try:
@@ -250,6 +311,8 @@ class MaintenanceMixin:
         *,
         requested_by: str,
         operation_id: str = "",
+        message: str = "",
+        reopen_at: datetime | None = None,
     ) -> None:
         """Arrêt du serveur puis prise de poste du portier. L'ORDRE est le
         garde-fou : le portier ne peut pas prendre l'adresse d'un serveur
@@ -299,24 +362,50 @@ class MaintenanceMixin:
             )
             raise
 
+        reopen_txt = f"{reopen_at.astimezone():%H:%M}" if reopen_at else "manuelle"
         self._record(
             user, Permission.MAINTENANCE, "allowed",
-            f"phase=maintenance_engaged {common}",
+            f"phase=maintenance_engaged {common} reopen={reopen_txt}",
         )
+        self._remember_session(user, MaintenanceSession(
+            engaged_at=self._clock.now(), requested_by=requested_by,
+            message=message, reopen_at=reopen_at,
+        ), common)
         self._notify.notify(
             "Serveur en maintenance",
-            f"Fermé par {requested_by}. Le portier répond aux joueurs à sa place.",
+            f"Fermé par {requested_by}. Le portier répond aux joueurs à sa place."
+            + (f" Réouverture automatique à {reopen_txt}." if reopen_at else ""),
             "info",
             event="restart",
         )
 
+    def _remember_session(self, user: User, session: MaintenanceSession, common: str) -> None:
+        """Retient la maintenance en cours. Un échec n'annule pas la fermeture
+        (le serveur EST fermé et le portier en poste) : il est audité, et
+        signalé s'il emporte une réouverture automatique."""
+        if self._maintenance_session is None:
+            return
+        try:
+            self._maintenance_session.set(session)
+        except Exception as exc:  # noqa: BLE001
+            self._record(user, Permission.MAINTENANCE, "error",
+                         f"phase=maintenance_session_failed {common}")
+            if session.reopen_at is not None:
+                self._notify.notify(
+                    "Réouverture automatique non enregistrée",
+                    f"Le serveur est fermé, mais l'heure de réouverture n'a pas pu "
+                    f"être retenue ({exc}). Utilisez « Rouvrir le serveur » à l'heure voulue.",
+                    "error", event="restart",
+                )
+
     # ---- réouverture ----
 
-    def exit_maintenance(self, user: User) -> None:
+    def exit_maintenance(self, user: User, *, automatic: bool = False) -> None:
         """Relève le portier PUIS redémarre le serveur. Jamais l'inverse : les
         deux se disputent la même adresse. Idempotent côté portier (relever un
         portier absent ne lève pas), ce qui en fait aussi le chemin de reprise
-        après un engagement à moitié réussi."""
+        après un engagement à moitié réussi. `automatic` : réouverture à l'heure
+        prévue, par la tâche de fond (même chemin, trace distincte)."""
         self._authorize(user, Permission.MAINTENANCE)
         if self._doorman is None:
             raise MaintenanceUnavailable(
@@ -353,15 +442,53 @@ class MaintenanceMixin:
             self._notify.notify("Réouverture échouée", str(exc), "error")
             raise
 
+        if self._maintenance_session is not None:
+            try:
+                self._maintenance_session.clear()
+            except Exception:  # noqa: BLE001 — session périmée, effacée au prochain tick
+                pass
         self._record(
             user, Permission.MAINTENANCE, "allowed",
-            f"phase=maintenance_ended requested_by={user.username}",
+            f"phase=maintenance_ended requested_by={user.username}"
+            + (" reopen=auto" if automatic else ""),
         )
         self._notify.notify(
             "Serveur rouvert",
-            f"La maintenance est terminée ({user.username}). Le serveur redémarre.",
+            ("Réouverture automatique à l'heure prévue. Le serveur redémarre."
+             if automatic else
+             f"La maintenance est terminée ({user.username}). Le serveur redémarre."),
             "info",
             event="restart",
+        )
+
+    def set_maintenance_reopen(self, user: User, reopen_hhmm: str) -> None:
+        """Change l'heure de réouverture d'une maintenance EN COURS (avancer,
+        prolonger, ou repasser en réouverture manuelle avec une heure vide).
+        Le message lu par les joueurs suit : la consigne du portier est
+        réécrite, et le portier la relit à chaque visite."""
+        self._authorize(user, Permission.MAINTENANCE)
+        if self._doorman is None or self._maintenance_session is None:
+            raise MaintenanceUnavailable("réouverture automatique indisponible sur cette installation")
+        if self._restoring():
+            raise MaintenanceUnavailable("une restauration est en cours : le serveur rouvrira de lui-même")
+        if not self._doorman.is_running():
+            raise MaintenanceUnavailable("le serveur n'est pas en maintenance")
+        reopen_hhmm = self._check_reopen_hhmm(reopen_hhmm)
+        now = self._clock.now()
+        session = self._maintenance_session.get() or MaintenanceSession(
+            engaged_at=now, requested_by=user.username)
+        reopen_at = next_reopen(now, reopen_hhmm) if reopen_hhmm else None
+        self._maintenance_session.set(replace(session, reopen_at=reopen_at))
+        motd, kick = build_maintenance_messages(
+            session.message, reopen_label(now, reopen_at) if reopen_at else "")
+        try:
+            self._doorman.prime(motd, kick)
+        except Exception:  # noqa: BLE001 — l'heure est retenue ; seul le texte joueur tarde
+            pass
+        self._record(
+            user, Permission.MAINTENANCE, "allowed",
+            f"phase=maintenance_reopen_changed requested_by={user.username} "
+            f"reopen={f'{reopen_at.astimezone():%H:%M}' if reopen_at else 'manuelle'}",
         )
 
     # ---- tâche de fond ----
@@ -372,6 +499,7 @@ class MaintenanceMixin:
         Même discipline que `tick_scheduled_restart` — le thread ne connaît
         que le service, jamais les ports."""
         self._authorize(system_user, Permission.MAINTENANCE)
+        self._tick_auto_reopen(system_user)
         self._tick_scheduled_maintenance(system_user)
         if self._pending_maintenance is None:
             return
@@ -409,6 +537,26 @@ class MaintenanceMixin:
             self._deferred_ops_announced.discard(pending.operation_id)
             self._deferred_ops_announced.discard(f"{pending.operation_id}::restauration")
             self._pending_maintenance.cancel()
+            if pending.reopen_at is not None and now >= pending.reopen_at:
+                # Reportée (joueurs connectés) au-delà de sa propre heure de
+                # réouverture : la fenêtre est passée, fermer maintenant ne
+                # servirait qu'à rouvrir aussitôt.
+                try:
+                    self._game.say("✅ Maintenance annulée : le serveur reste ouvert.")
+                except Exception:  # noqa: BLE001
+                    pass
+                self._record(
+                    system_user, Permission.MAINTENANCE, "denied",
+                    f"phase=maintenance_blocked raison=fenetre-depassee "
+                    f"requested_by={pending.requested_by} operation_id={pending.operation_id}",
+                )
+                self._notify.notify(
+                    "Maintenance annulée",
+                    "Le serveur n'a pas pu fermer avant l'heure de réouverture prévue "
+                    "(joueurs connectés jusque-là) : il reste ouvert.",
+                    "info", event="restart",
+                )
+                return
             unfit = self._doorman_unfit_issues()
             if unfit:
                 # Le portier s'est périmé pendant le délai de grâce : les
@@ -433,6 +581,8 @@ class MaintenanceMixin:
                 pending.kick,
                 requested_by=pending.requested_by,
                 operation_id=pending.operation_id,
+                message=pending.message,
+                reopen_at=pending.reopen_at,
             )
             return
         threshold = self._pending_maintenance.take_due_warning(now)
@@ -458,6 +608,7 @@ class MaintenanceMixin:
         message: str = "",
         until: str = "",
         defer_if_players: bool = False,
+        reopen_hhmm: str = "",
     ) -> str:
         """Ajoute une maintenance programmée à la liste. `kind="once"` = une
         date précise (`date`="AAAA-MM-JJ") ; `kind="weekly"` = des jours de
@@ -472,6 +623,9 @@ class MaintenanceMixin:
             raise InvalidDuration(f"heure invalide : {time_hhmm!r} (attendu HH:MM)")
         if lead_seconds <= 0:
             raise InvalidDuration(f"préavis invalide : {lead_seconds}s (doit être > 0)")
+        reopen_hhmm = self._check_reopen_hhmm(reopen_hhmm)
+        if reopen_hhmm and reopen_hhmm == time_hhmm:
+            raise InvalidDuration("l'heure de réouverture doit différer de l'heure de fermeture")
         clean_date = ""
         clean_weekdays: tuple[int, ...] = ()
         if kind == "once":
@@ -494,6 +648,7 @@ class MaintenanceMixin:
                 message=self._sanitize_reason(message),
                 until=self._sanitize_reason(until),
                 defer_if_players=defer_if_players,
+                reopen_hhmm=reopen_hhmm,
             )
         )
         when = clean_date if kind == "once" else "jours=" + ",".join(str(w) for w in clean_weekdays)
@@ -538,6 +693,38 @@ class MaintenanceMixin:
         else:
             return None
         return local_now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+
+    def _tick_auto_reopen(self, system_user: User) -> None:
+        """Rouvre le serveur à l'heure retenue. Une session sans portier en
+        poste est périmée (réouverture faite ailleurs) : elle est effacée. Un
+        échec de réouverture est déjà audité et notifié par `exit_maintenance` ;
+        l'heure est alors oubliée, pour ne pas réessayer en boucle."""
+        store = self._maintenance_session
+        if store is None or self._doorman is None:
+            return
+        try:
+            session = store.get()
+            if session is None:
+                return
+            running = self._doorman.is_running()
+        except Exception:  # noqa: BLE001 — état illisible : on réessaiera au tick suivant
+            return
+        if not running:
+            store.clear()
+            return
+        if session.reopen_at is None or self._clock.now() < session.reopen_at:
+            return
+        if self._restoring():
+            return
+        try:
+            self.exit_maintenance(system_user, automatic=True)
+        except Exception:  # noqa: BLE001 — audité et notifié par exit_maintenance
+            self._record(system_user, Permission.MAINTENANCE, "error",
+                         "phase=maintenance_auto_reopen_failed")
+            try:
+                store.set(replace(session, reopen_at=None))
+            except Exception:  # noqa: BLE001
+                pass
 
     def _tick_scheduled_maintenance(self, system_user: User) -> None:
         """Arme la fermeture annoncée pour la première entrée entrée dans sa
@@ -594,10 +781,14 @@ class MaintenanceMixin:
                 self._notify.notify("Maintenance programmée non engagée",
                                     _unfit_message(unfit), "error", event="restart")
                 return
-            motd, kick = build_maintenance_messages(entry.message, entry.until)
+            reopen_at = (next_reopen(target, entry.reopen_hhmm)
+                         if entry.reopen_hhmm and self._maintenance_session is not None else None)
+            motd, kick = build_maintenance_messages(
+                entry.message, reopen_label(target, reopen_at) if reopen_at else entry.until)
             self._pending_maintenance.schedule(
                 target, system_user.username, motd, kick, remaining,
                 defer_if_players=entry.defer_if_players,
+                message=entry.message, reopen_at=reopen_at,
             )
             try:
                 self._game.say(

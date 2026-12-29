@@ -9,12 +9,12 @@ périmé ou échouerait en 404 au démarrage (trois incidents le 18/07/2026,
 dont la sauvegarde nocturne).
 
 Cet adapter compare, via les inspections DÉJÀ autorisées par le proxy
-(CONTAINERS=1, aucun droit élargi) :
+(liste et inspection, aucun droit élargi) :
 - l'image du one-shot à celle du conteneur mc-admin courant (pour ceux qui
   partagent son image : mc-restore, mc-op-levels) ;
 - les réseaux du one-shot à ceux de mc-admin, PAR NOM : deux conteneurs
   branchés sur le même nom de réseau doivent voir le même NetworkID — le
-  proxy interdit /networks (NETWORKS=0), cette comparaison croisée est donc
+  proxy interdit /networks, cette comparaison croisée est donc
   le seul moyen de détecter un réseau recréé, et il suffit.
 
 mc-admin identifie son propre conteneur par son hostname (= id court du

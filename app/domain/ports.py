@@ -30,6 +30,7 @@ from .model import (
     ModInfo,
     ModUpdate,
     OpEntry,
+    MaintenanceSession,
     PendingMaintenance,
     ScheduledMaintenance,
     PendingOpLevel,
@@ -323,10 +324,24 @@ class PendingMaintenancePort(Protocol):
         kick: str,
         total_seconds: float,
         defer_if_players: bool = False,
+        message: str = "",
+        reopen_at: datetime | None = None,
     ) -> None: ...
     def cancel(self) -> bool: ...
     def status(self) -> PendingMaintenance | None: ...
     def take_due_warning(self, now: datetime) -> int | None: ...
+
+
+class MaintenanceSessionPort(Protocol):
+    """La maintenance en cours (qui, quand, message, heure de réouverture),
+    PERSISTÉE : la réouverture automatique doit survivre à un redémarrage de
+    mc-admin. L'état réel « en maintenance » reste celui du portier
+    (`DoormanPort.is_running()`) : une session sans portier en poste est
+    périmée et sera effacée."""
+
+    def get(self) -> MaintenanceSession | None: ...
+    def set(self, session: MaintenanceSession) -> None: ...
+    def clear(self) -> None: ...
 
 
 class PendingRestorePort(Protocol):

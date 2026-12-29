@@ -16,19 +16,38 @@
     lui-même une fois la restauration terminée.</p>
 </section>
 {% elif maintenance and maintenance.active %}
+{# Visible de tous : pourquoi, depuis quand, jusqu'à quand. Les actions
+   restent réservées au droit Maintenance (revue UX du 03/11/2026 : seuls les
+   joueurs, dans Minecraft, voyaient le message et l'heure de retour). #}
+{% set mv = maintenance_view %}
 <section class="card maintenance-card">
   <div class="st-name">
-    <h2>🔧 Serveur en maintenance</h2>
-    <span class="pill warn"><span class="led"></span>fermé</span>
+    <h2>🔧 Fermé pour maintenance</h2>
+    <span class="pill warn"><span class="led"></span>{% if mv %}depuis {{ mv.since }}{% else %}fermé{% endif %}</span>
   </div>
-  <p class="muted">Le serveur est arrêté volontairement. Les joueurs qui le
-    cherchent dans leur liste voient un message d'attente au lieu d'une erreur.</p>
+  {% if mv and mv.message %}<p class="maint-message">« {{ mv.message }} »</p>{% endif %}
+  <p class="muted">
+    {% if mv and mv.reopen %}Réouverture automatique à <b>{{ mv.reopen }}</b>{% if mv.reopen_in %} ({{ mv.reopen_in }}){% endif %}{% else %}Réouverture manuelle{% endif %}{% if mv and mv.by %} · fermé par {{ mv.by }}{% endif %}.
+    Les joueurs voient un message d'attente dans leur liste de serveurs.
+  </p>
   {% if can_maintenance %}
-  <form method="post" action="/actions/maintenance/end" class="js-confirm-form"
-        data-confirm="Rouvrir le serveur ? Le portier est relevé, puis Minecraft redémarre (quelques minutes avant qu'il accepte les joueurs).">
-    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-    <button class="small">Rouvrir le serveur</button>
-  </form>
+  <div class="maint-actions">
+    <form method="post" action="/actions/maintenance/end" class="js-confirm-form"
+          data-confirm="Rouvrir le serveur maintenant ? Le portier est relevé, puis Minecraft redémarre (quelques minutes avant qu'il accepte les joueurs).">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <button class="small primary">Rouvrir maintenant</button>
+    </form>
+    {% if mv %}
+    <form method="post" action="/actions/maintenance/reopen" class="maint-reopen">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <label>Réouverture automatique à
+        <input type="time" name="reopen_at" value="{{ mv.reopen_value }}">
+      </label>
+      <button class="txtbtn">Enregistrer</button>
+      <span class="muted">vide : réouverture manuelle</span>
+    </form>
+    {% endif %}
+  </div>
   {% endif %}
 </section>
 {% elif maintenance and maintenance.pending %}
@@ -108,13 +127,14 @@
 </section>
 {% else %}
 {% set running = status.container.running %}
+{% set closed_reason = "les commandes du serveur reviennent à sa réouverture" if game_state == "maintenance" else "le serveur rouvrira de lui-même à la fin de la restauration" %}
 
 <section class="card server-card" data-dashboard-mode="{{ dashboard_mode }}">
   <div class="status-top">
     <div class="st-id">
       <div class="st-name">
         <h1 class="srv-name">{{ status.container.name if show_runtime_health else "Serveur Minecraft" }}</h1>
-        <span class="vitals-state" id="vitalsState">{% if game_state == "starting" %}<span class="pill warn"><span class="led"></span>démarrage en cours</span>{% elif game_state == "unreachable" %}<span class="pill warn"><span class="led"></span>en ligne · jeu injoignable</span>{% else %}<span class="pill {{ 'ok' if running else 'bad' }}"><span class="led"></span>{{ "en ligne" if running else "arrêté" }}</span>{% endif %}
+        <span class="vitals-state" id="vitalsState">{% if game_state == "maintenance" %}<span class="pill warn"><span class="led"></span>en maintenance</span>{% elif game_state == "restoring" %}<span class="pill warn"><span class="led"></span>restauration en cours</span>{% elif game_state == "starting" %}<span class="pill warn"><span class="led"></span>démarrage en cours</span>{% elif game_state == "unreachable" %}<span class="pill warn"><span class="led"></span>en ligne · jeu injoignable</span>{% else %}<span class="pill {{ 'ok' if running else 'bad' }}"><span class="led"></span>{{ "en ligne" if running else "arrêté" }}</span>{% endif %}
         {% if show_runtime_health and status.container.health %}<span class="pill neutral">{{ status.container.health }}</span>{% endif %}
         {% if uptime %}<span class="muted uptime-note">depuis {{ uptime }}</span>{% endif %}</span>
         {% if server_address %}
@@ -137,12 +157,16 @@
           {# La case « forcer » n'existe QUE dans le dialogue de confirmation,
              et seulement quand elle a un sens (joueurs connectés, ou nombre
              inconnu — les deux cas où le serveur refuse sans elle). #}
+          {% if game_state in ("maintenance", "restoring") %}
+          <button class="small" disabled title="La mise à jour reprend à la réouverture du serveur">Mettre à jour…</button>
+          {% else %}
           <form method="post" action="/actions/update" class="inline js-confirm-form"
                 data-confirm="Mettre à jour le serveur{{ ' vers la ' ~ update.latest_version if update.latest_version }} ? Il sera brièvement coupé (pull de l'image + recréation du conteneur)."
                 {% if status.players_online or not status.players_available %}data-confirm-check="Forcer même si des joueurs sont connectés" data-confirm-check-name="force"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="small">Mettre à jour…</button>
           </form>
+          {% endif %}
           {% endif %}
         {% endif %}
         {% endif %}
@@ -157,13 +181,13 @@
       {% if can_start %}
       <form method="post" action="/actions/start">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-        <button class="ibtn play"{% if running %} disabled title="Le serveur tourne déjà"{% endif %}>
+        <button class="ibtn play"{% if game_state in ("maintenance", "restoring") %} disabled title="{{ closed_reason }}"{% elif running %} disabled title="Le serveur tourne déjà"{% endif %}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Démarrer
         </button>
       </form>
       {% endif %}
       {% if can_restart %}
-      <button type="button" class="ibtn restart" id="restartOpen"{% if not running %} disabled title="Le serveur est arrêté"{% endif %}>
+      <button type="button" class="ibtn restart" id="restartOpen"{% if game_state in ("maintenance", "restoring") %} disabled title="{{ closed_reason }}"{% elif not running %} disabled title="Le serveur est arrêté"{% endif %}>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"/><path d="M3 3v5h5"/></svg>Redémarrer
       </button>
       {% endif %}
@@ -184,13 +208,23 @@
     </div>
   </div>
 
-  {% if status.players_available and status.players_online %}
+  {% if game_state == "maintenance" %}
+  {# Le bandeau du haut dit déjà « fermé pour maintenance » : la carte ne dit
+     que ce qui change pour elle. #}
+  <p class="state-line">Les commandes du serveur reviennent à sa réouverture.</p>
+  {% elif game_state == "restoring" %}
+  <p class="state-line">🔧 Restauration en cours — le serveur rouvrira de lui-même.</p>
+  {% elif game_state == "starting" %}
+  <p class="state-line">⏳ Démarrage en cours — le monde se charge, la liste des joueurs arrive dans un instant.</p>
+  {% elif not running %}
+  <p class="state-line">Serveur arrêté.</p>
+  {% elif status.players_available and status.players_online %}
   <p class="online-line">
     <span class="pill ok pill-sm"><span class="led"></span>{{ status.players_online|length }} en ligne</span>
     {% for p in status.players_online %}<span class="online-name">{{ p.name }}</span>{% endfor %}
   </p>
   {% elif not status.players_available %}
-  {{ degraded("Le jeu ne répond pas — liste des joueurs indisponible pour le moment.", "JEU-90") }}
+  {{ degraded("Le jeu ne répond plus alors que le serveur tourne — liste des joueurs indisponible.", "JEU-90") }}
   {% endif %}
 
   {% if metrics %}
@@ -250,14 +284,14 @@
       <label>Message affiché aux joueurs
         <input type="text" name="message" maxlength="120" placeholder="Migration du monde">
       </label>
-      <label>Retour prévu <span class="muted">(facultatif)</span>
-        <input type="text" name="until" maxlength="40" placeholder="14h30">
-      </label>
       <label>Délai avant fermeture <span class="muted">(minutes, 0 = tout de suite)</span>
         <input type="number" name="grace_minutes" min="0" max="1440" step="1" value="5">
       </label>
       <label>… ou à heure fixe <span class="muted">(HH:MM ; prioritaire sur le délai)</span>
         <input type="time" name="at_time">
+      </label>
+      <label>Rouvrir automatiquement à <span class="muted">(facultatif — sinon, avec le bouton « Rouvrir »)</span>
+        <input type="time" name="reopen_at">
       </label>
       <label class="check-row">
         <input type="checkbox" name="defer_if_players" value="1">
@@ -278,8 +312,8 @@
         <li class="sched-item">
           <span class="sched-desc">
             {% if m.kind == "once" %}📅 {{ m.date }} à <b>{{ m.time_hhmm }}</b>
-            {% else %}🔁 {% for d in m.weekdays %}{{ weekday_labels[d] }}{% if not loop.last %} {% endif %}{% endfor %} à <b>{{ m.time_hhmm }}</b>{% endif %}
-            <span class="muted">· préavis {{ m.lead_seconds // 60 }} min{% if m.defer_if_players %} · attend le serveur vide{% endif %}</span>
+            {% else %}🔁 {% for d in m.weekdays %}{{ weekday_labels[d] }}{% if not loop.last %} {% endif %}{% endfor %} à <b>{{ m.time_hhmm }}</b>{% endif %}{% if m.reopen_hhmm %} → <b>{{ m.reopen_hhmm }}</b>{% endif %}
+            <span class="muted">· préavis {{ m.lead_seconds // 60 }} min{% if not m.reopen_hhmm %} · réouverture manuelle{% endif %}{% if m.defer_if_players %} · attend le serveur vide{% endif %}</span>
           </span>
           <form method="post" action="/actions/scheduled-maintenance/remove" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -310,7 +344,7 @@
           </div>
         </div>
         <span class="recurring-row">
-          <input name="time_hhmm" type="time" value="04:00">
+          <input name="time_hhmm" type="time" value="04:00" aria-label="Heure de fermeture">
           <select name="lead_seconds" class="mini-select" title="Préavis in-game">
             <option value="300" selected>préavis 5 min</option>
             <option value="600">préavis 10 min</option>
@@ -318,6 +352,9 @@
           </select>
           <button class="txtbtn">Ajouter</button>
         </span>
+        <label>Rouvrir automatiquement à <span class="muted">(facultatif — sinon, avec le bouton « Rouvrir »)</span>
+          <input name="reopen_hhmm" type="time">
+        </label>
         <label>Message affiché aux joueurs <span class="muted">(facultatif)</span>
           <input type="text" name="message" maxlength="120" placeholder="Maintenance nocturne">
         </label>
@@ -380,8 +417,10 @@
 {% if can_game %}
 <section class="card game-card">
   <h2>Jeu <a class="txtbtn card-more" href="/game">tous les réglages →</a></h2>
-  {% if game is none %}
-  {{ degraded("Le jeu ne répond pas — réglages indisponibles pour le moment.", "JEU-90") }}
+  {% if game is none and (game_state in ("maintenance", "restoring", "starting") or not running) %}
+  <p class="state-line">Les réglages reviennent quand le serveur est en ligne.</p>
+  {% elif game is none %}
+  {{ degraded("Le jeu ne répond plus alors que le serveur tourne — réglages indisponibles.", "JEU-90") }}
   {% else %}
   <div class="game-grid">
     <div class="game-group">

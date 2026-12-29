@@ -43,6 +43,33 @@ def _humanize_uptime(started_at) -> str | None:
     return f"{mins} min" if mins else "moins d'une minute"
 
 
+def _maintenance_view(request: Request, maintenance) -> dict | None:
+    """Ce que l'accueil affiche d'une maintenance en cours : depuis quand, par
+    qui, pour quoi, et la réouverture (heure, délai restant). None hors
+    maintenance, pendant une restauration, ou sans session connue."""
+    session = getattr(maintenance, "session", None) if maintenance else None
+    if session is None:
+        return None
+    now = datetime.now(timezone.utc)
+    by = session.requested_by
+    by_label = ("maintenance programmée" if by == "maintenance"
+                else request.app.state.display_names.get(by) or by)
+    view = {"since": session.engaged_at.astimezone().strftime("%H:%M"),
+            "message": session.message, "by": by_label,
+            "reopen": "", "reopen_in": "", "reopen_value": ""}
+    if session.reopen_at is not None:
+        local = session.reopen_at.astimezone()
+        today = now.astimezone().date()
+        view["reopen"] = (f"{local:%H:%M}" if local.date() == today
+                          else f"demain {local:%H:%M}")
+        view["reopen_value"] = f"{local:%H:%M}"
+        left = (session.reopen_at - now).total_seconds()
+        if left > 0:
+            hours, mins = divmod(int(left // 60), 60)
+            view["reopen_in"] = (f"dans {hours} h {mins:02d}" if hours
+                                 else f"dans {mins} min" if mins else "dans moins d'une minute")
+    return view
+
 
 def _minutes_until(hhmm: str) -> float:
     """Minutes d'ici la prochaine occurrence de HH:MM (heure locale ; demain si
@@ -55,10 +82,14 @@ def _minutes_until(hhmm: str) -> float:
     return (target - local_now).total_seconds() / 60.0
 
 
-def _game_state(status) -> str | None:
+def _game_state(status, maintenance=None) -> str | None:
     """Pastille honnête (retour Jeremy 18/07) : un conteneur allumé ne veut
     pas dire un jeu joignable. < 5 min d'uptime = démarrage en cours ;
-    au-delà, le jeu est réellement injoignable (RCON muet)."""
+    au-delà, le jeu est réellement injoignable (RCON muet). Une fermeture
+    VOULUE (maintenance, restauration) prime : ce n'est pas une panne, et
+    l'accueil ne doit plus l'afficher comme telle (revue UX du 03/11/2026)."""
+    if maintenance is not None and getattr(maintenance, "active", False):
+        return "restoring" if maintenance.restoring else "maintenance"
     if status is None or not status.container.running or status.players_available:
         return None
     started = status.container.started_at
@@ -97,10 +128,11 @@ def _status_context(request: Request, user) -> dict:
     return {
         "server_address": server_address,
         "maintenance": maintenance,
+        "maintenance_view": _maintenance_view(request, maintenance),
         "can_maintenance": user.can(Permission.MAINTENANCE),
         "metrics": metrics,
         "status": status,
-        "game_state": _game_state(status),
+        "game_state": _game_state(status, maintenance),
         "uptime": uptime,
         "logs": logs,
         "csrf_token": _csrf(request),
@@ -427,11 +459,13 @@ def action_enter_maintenance(
     grace_minutes: str = Form(""),
     at_time: str = Form(""),
     defer_if_players: str = Form(""),
+    reopen_at: str = Form(""),
     csrf_token: str = Form(...),
 ):
     """Ferme le serveur derrière le portier. Trois modes de délai : vide/<=0 =
     tout de suite ; `grace_minutes` = dans X minutes ; `at_time` (HH:MM) = à
-    heure fixe (aujourd'hui, ou demain si l'heure est passée)."""
+    heure fixe (aujourd'hui, ou demain si l'heure est passée). `reopen_at`
+    (HH:MM, facultatif) = réouverture automatique ; vide = manuelle."""
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -443,11 +477,12 @@ def action_enter_maintenance(
             grace = float(grace_minutes) if grace_minutes.strip() else 0.0
         request.app.state.service.enter_maintenance(
             user, message=message, until=until, grace_minutes=grace,
-            defer_if_players=bool(defer_if_players),
+            defer_if_players=bool(defer_if_players), reopen_hhmm=reopen_at,
         )
+        reopen_txt = f" Réouverture automatique à {reopen_at.strip()}." if reopen_at.strip() else ""
         request.session["flash"] = (
-            f"Fermeture pour maintenance dans {grace:g} minute(s)." if grace > 0
-            else "Le serveur est en maintenance."
+            f"Fermeture pour maintenance dans {grace:g} minute(s).{reopen_txt}" if grace > 0
+            else f"Le serveur est en maintenance.{reopen_txt}"
         )
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -467,10 +502,11 @@ def action_scheduled_maintenance_add(
     message: str = Form(""),
     until: str = Form(""),
     defer_if_players: str = Form(""),
+    reopen_hhmm: str = Form(""),
     csrf_token: str = Form(...),
 ):
     """Ajoute une maintenance programmée : date précise (kind=once) OU jours de
-    semaine cochés (kind=weekly)."""
+    semaine cochés (kind=weekly), avec une heure de réouverture facultative."""
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
@@ -481,6 +517,7 @@ def action_scheduled_maintenance_add(
             user, kind=kind.strip(), time_hhmm=time_hhmm.strip(),
             date=date.strip(), weekdays=days, lead_seconds=int(lead_seconds),
             message=message, until=until, defer_if_players=bool(defer_if_players),
+            reopen_hhmm=reopen_hhmm,
         )
         request.session["flash"] = "Maintenance programmée ajoutée."
     except PermissionDenied as exc:
@@ -525,6 +562,29 @@ def action_cancel_maintenance(request: Request, csrf_token: str = Form(...)):
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
         flash_error(request, "L'annulation a échoué", code="SRV-07", details=str(exc))
+    return RedirectResponse("/", status_code=303)
+
+
+@router.post("/actions/maintenance/reopen")
+def action_maintenance_reopen(request: Request, reopen_at: str = Form(""),
+                              csrf_token: str = Form(...)):
+    """Change l'heure de réouverture d'une maintenance en cours (vide =
+    réouverture manuelle)."""
+    user = _current(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    _require_csrf(request, csrf_token)
+    try:
+        request.app.state.service.set_maintenance_reopen(user, reopen_at)
+        request.session["flash"] = (
+            f"Réouverture automatique à {reopen_at.strip()}." if reopen_at.strip()
+            else "Réouverture manuelle : le serveur reste fermé jusqu'au bouton « Rouvrir »."
+        )
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except DomainError as exc:
+        flash_error(request, "L'heure de réouverture n'a pas pu être changée",
+                    code="SRV-08", details=str(exc))
     return RedirectResponse("/", status_code=303)
 
 
@@ -851,11 +911,15 @@ def vitals_fragment(request: Request):
             update = svc.update_status(user)
         except DomainError:
             update = None
+    try:
+        maintenance = svc.maintenance_status(user)
+    except DomainError:
+        maintenance = None
     return templates.TemplateResponse(
         request, "partials/vitals.html",
         {
             "status": status,
-            "game_state": _game_state(status),
+            "game_state": _game_state(status, maintenance),
             "uptime": uptime,
             "infra": infra,
             "show_runtime_health": show_infra,

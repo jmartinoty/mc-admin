@@ -26,7 +26,8 @@ class DockerOpLevelsApply:
                 raise OpLevelsUnavailable(
                     "l'application des niveaux OP est déjà en cours"
                 )
-            container.start()
+            # Par NOM : le proxy refuse les ID (CLAUDE.md §7.1).
+            self._get_client().api.start(self._name)
         except (UnauthorizedContainer, OpLevelsUnavailable):
             raise
         except Exception as exc:  # noqa: BLE001

@@ -4,6 +4,45 @@ Les versions suivent [semver](https://semver.org/lang/fr/). La série 0.x est
 une bêta publique : l'outil est utilisé en production chez son auteur, mais
 des morceaux annoncés manquent encore (voir la roadmap dans `docs/`).
 
+## v0.23.0 — 2026-12-30
+
+**Correctif de sécurité : cette version demande une modification du Compose.**
+Mettre à jour mc-admin D'ABORD (bouton habituel), PUIS remplacer le service
+`mc-socket-proxy`. Dans l'autre ordre, démarrer, arrêter et redémarrer
+échoueraient. Rouvrir le serveur avant, s'il est en maintenance.
+
+1. Reprendre le service `mc-socket-proxy` de `docker-compose.example.yml`.
+2. Ajouter `DOCKER_GID` au `.env` (`stat -c %g /var/run/docker.sock`) et
+   vérifier que `MC_CONTAINER` porte bien le nom du conteneur Minecraft.
+3. `docker compose up -d --no-deps mc-socket-proxy`
+
+### Sécurité
+
+- **Le proxy Docker n'accepte plus que le nécessaire.** Tel qu'il était
+  réglé, l'ancien laissait aussi créer des conteneurs et y exécuter des
+  commandes : une compromission de mc-admin pouvait mener au contrôle de
+  l'hôte. Le nouveau, sans droits root, ne permet que lire l'état des
+  conteneurs et démarrer, arrêter ou redémarrer une liste fermée de noms.
+  Tant que le Compose n'est pas modifié, l'ancien proxy reste en place.
+
+### Maintenance
+
+- **Le serveur rouvre tout seul à l'heure prévue.** L'heure de réouverture,
+  facultative, est aussi celle annoncée aux joueurs ; elle se change pendant
+  la maintenance. Les maintenances programmées en profitent aussi.
+- **L'accueil montre la maintenance à tout le monde** : depuis quand, le
+  message, l'heure de réouverture et qui a fermé.
+
+### Corrections
+
+- **Une fermeture voulue n'est plus affichée comme une panne.** L'erreur
+  JEU-90 est réservée au serveur allumé dont le jeu ne répond plus.
+- **Les boutons qui ne peuvent pas aboutir sont grisés, avec la raison.**
+- **Une sauvegarde n'échoue plus parce que le serveur est arrêté** : elle est
+  refusée aussitôt, et une sauvegarde automatique est reportée au retour du
+  serveur le jour même.
+- Le menu du préavis des maintenances programmées n'est plus tronqué.
+
 ## v0.22.1 — 2026-11-02
 
 Aucune modification du Compose. **Rouvrir le serveur avant d'appliquer

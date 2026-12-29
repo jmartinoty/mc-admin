@@ -829,6 +829,19 @@ class TestRestore(ServiceTestBase):
             self.service.restore_backup(self.owner, self.ARCHIVE)
         self.assertEqual(self.backup.triggers, 0)
 
+    def test_restore_refused_when_server_offline(self):
+        # La sauvegarde de sécurité a besoin du serveur : refus immédiat et
+        # expliqué plutôt qu'un échec au bout d'une minute.
+        self.service._game = FakeGame(available=False)
+        issues = self.service.restore_preflight(self.owner, self.ARCHIVE)
+        self.assertTrue(any("doit être en ligne" in i for i in issues))
+
+    def test_offline_issue_not_repeated_during_maintenance(self):
+        self.doorman.running = True
+        self.service._game = FakeGame(available=False)
+        issues = self.service.restore_preflight(self.owner, self.ARCHIVE)
+        self.assertFalse(any("doit être en ligne" in i for i in issues))
+
     def test_restore_refused_when_doorman_state_unreadable(self):
         self.doorman.status_fail = True   # fail-closed, comme le reste du préflight
         issues = self.service.restore_preflight(self.owner, self.ARCHIVE)
@@ -1306,6 +1319,42 @@ class TestBackupProfileDaily(unittest.TestCase):
         self._set_daily(self._hhmm_in(-180) if self._local().hour >= 3 else "00:00")
         self.service.tick_backup_profiles(self.system_user)
         self.assertEqual(len(self.profile_backup.calls), 1)  # rattrapée, pas sautée
+
+
+    # ---- serveur hors ligne (revue UX du 03/11/2026, P5) ----
+
+    def _game_down(self):
+        self.service._game = FakeGame(available=False)
+
+    def test_manual_backup_refused_when_server_offline(self):
+        from domain.errors import BackupUnavailable
+        self._game_down()
+        with self.assertRaises(BackupUnavailable) as ctx:
+            self.service.trigger_profile_backup(self.users["jeremy"], "auto")
+        self.assertIn("en ligne", str(ctx.exception))
+        self.assertEqual(self.profile_backup.calls, [])          # rien lancé pour échouer 1 min après
+        self.assertIn("serveur-hors-ligne", self.audit.entries[-1].detail)
+
+    def test_backup_block_reason_is_readable_before_the_click(self):
+        self.assertEqual(self.service.backup_block_reason(self.users["jeremy"]), "")
+        self._game_down()
+        self.assertIn("en ligne", self.service.backup_block_reason(self.users["jeremy"]))
+
+    def test_scheduled_backup_waits_for_the_server_then_runs_same_day(self):
+        from datetime import timedelta
+        self._set_daily(self._hhmm_in(2))
+        self.clock.moment += timedelta(minutes=5)
+        self._game_down()
+        notifier = FakeNotifier()
+        self.service._notify = notifier
+        self.service.tick_backup_profiles(self.system_user)
+        self.service.tick_backup_profiles(self.system_user)
+        self.assertEqual(self.profile_backup.calls, [])          # reportée, pas lancée
+        self.assertEqual(len(notifier.sent), 1)                  # signalée une seule fois
+        self.service._game = FakeGame()                           # le serveur revient
+        self.clock.moment += timedelta(minutes=10)
+        self.service.tick_backup_profiles(self.system_user)
+        self.assertEqual(len(self.profile_backup.calls), 1)       # partie à son retour
 
 
 class TestStart(ServiceTestBase):

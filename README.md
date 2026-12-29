@@ -16,10 +16,10 @@ La plupart des panels demandent un accès direct au socket Docker — c'est
 l'équivalent de root sur la machine. mc-admin fait le pari inverse :
 
 - **Jamais le socket.** L'app parle à un
-  [docker-socket-proxy](https://github.com/Tecnativa/docker-socket-proxy)
-  en whitelist minimale : lister, inspecter, démarrer/arrêter. Rien
-  d'autre — pas d'exec, pas de création, pas d'images. Et elle refuse
-  toute cible autre que les conteneurs qu'elle administre.
+  [socket-proxy](https://github.com/wollomatic/socket-proxy) qui n'accepte
+  que lister, inspecter, et démarrer/arrêter une liste fermée de
+  conteneurs. Rien d'autre — pas d'exec, pas de création, pas d'images.
+  L'app refuse aussi, de son côté, toute cible qu'elle n'administre pas.
 - **Les opérations privilégiées sont des conteneurs one-shot dédiés**
   (sauvegarde, restauration, mise à jour), inertes au repos. mc-admin
   leur écrit une *consigne* validée dans un fichier, puis les démarre via
@@ -87,6 +87,7 @@ Tout vit dans `.env` (voir [.env.example](.env.example)) :
 | `MC_DATA_DIR` | dossier de données du serveur (le `/data` d'itzg) |
 | `BACKUPS_DIR` | dossier des archives de sauvegarde |
 | `MC_NETWORK` | réseau docker existant où le serveur est joignable |
+| `DOCKER_GID` | groupe du socket Docker (`stat -c %g /var/run/docker.sock`) — **requis** |
 | `MC_ADMIN_PORT` | port HTTP de l'interface (défaut 8080) |
 | `MC_ADMIN_IMAGE` | image utilisée par mc-admin et le restaurateur (défaut `mc-admin:latest`) |
 | `MC_STARTUP_TIMEOUT_SECONDS` | délai du healthcheck Minecraft avant rollback (défaut 300 s) |

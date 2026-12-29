@@ -60,7 +60,8 @@ class DockerRestoreTrigger:
                 raise RestoreUnavailable("une restauration est déjà en cours")
             # La cible est écrite AVANT le start : le conteneur la lit au démarrage.
             self._write_target(archive_relpath)
-            container.start()
+            # Par NOM : le proxy refuse les ID (CLAUDE.md §7.1).
+            self._get_client().api.start(self._name)
         except (UnauthorizedContainer, RestoreUnavailable):
             raise
         except Exception as exc:  # noqa: BLE001 — traduit en erreur métier

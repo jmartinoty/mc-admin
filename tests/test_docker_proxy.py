@@ -1,10 +1,14 @@
 """Tests de l'adapter DockerProxyContainer (client docker-py factice)."""
 from __future__ import annotations
 
+import re
 import unittest
+from pathlib import Path
 
 from adapters.docker_proxy import DockerProxyContainer, ensure_authorized
 from domain.errors import ServerUnavailable, UnauthorizedContainer
+
+from tests.fakes import FakeDockerApi
 
 
 class FakeContainerObj:
@@ -37,6 +41,7 @@ class FakeContainers:
 class FakeClient:
     def __init__(self, mapping):
         self.containers = FakeContainers(mapping)
+        self.api = FakeDockerApi(mapping)
 
 
 def _adapter(container=None, name="minecraft"):
@@ -109,6 +114,31 @@ class TestActions(unittest.TestCase):
         message = str(raised.exception)
         self.assertIn("Address already in use", message)
         self.assertNotIn("403 Client Error", message)   # pavé HTTP écarté
+
+    def test_refus_du_proxy_explique_quoi_corriger(self):
+        class Refus(Exception):
+            explanation = "Forbidden"
+
+        class RefusedContainer(FakeContainerObj):
+            def restart(self):
+                raise Refus()
+
+        adapter, _c = _adapter(container=RefusedContainer())
+        with self.assertRaises(ServerUnavailable) as raised:
+            adapter.restart()
+        self.assertIn("mc-socket-proxy", str(raised.exception))
+
+
+class TestAucuneActionParId(unittest.TestCase):
+    """`container.start()` envoie l'ID : le proxy à liste de noms le refuse."""
+
+    def test_adapters_agissent_par_nom(self):
+        root = Path(__file__).resolve().parents[1] / "app" / "adapters"
+        par_id = re.compile(r"\bcontainer\.(start|stop|restart|kill|exec_run|update|remove)\(")
+        fautifs = [p.name for p in sorted(root.glob("*.py")) if any(
+            par_id.search(line) for line in p.read_text(encoding="utf-8").splitlines()
+            if "`" not in line)]
+        self.assertEqual(fautifs, [])
 
 
 if __name__ == "__main__":

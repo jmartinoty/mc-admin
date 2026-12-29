@@ -6,6 +6,8 @@ import unittest
 from adapters.backup import DockerBackupTrigger
 from domain.errors import BackupUnavailable, UnauthorizedContainer
 
+from tests.fakes import FakeDockerApi
+
 
 class FakeBackupContainer:
     def __init__(self, name="mc-backup", status="exited", exit_code=0):
@@ -31,6 +33,7 @@ class FakeContainers:
 class FakeClient:
     def __init__(self, mapping):
         self.containers = FakeContainers(mapping)
+        self.api = FakeDockerApi(mapping)
 
 
 def _trigger(container=None, name="mc-backup"):

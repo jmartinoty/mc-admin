@@ -3,9 +3,12 @@
 docker-py est pointé sur le PROXY via DOCKER_HOST (jamais le socket brut,
 cf. CLAUDE.md §7.1). Le client est importé paresseusement (tests = client factice).
 
-Garde-fou contre le risque résiduel du proxy (il filtre par catégorie d'API,
-pas par nom de conteneur) : l'adapter est lié à UN conteneur (`container_name`)
-et refuse explicitement toute autre cible via `ensure_authorized`.
+Double garde-fou : l'adapter est lié à UN conteneur (`container_name`) et refuse
+toute autre cible via `ensure_authorized` ; le proxy, lui, n'accepte
+start/stop/restart que sur une liste fermée de NOMS.
+
+⚠️ Toute action mutante doit donc passer par `client.api.<action>(nom)`, jamais
+par `container.<action>()` : docker-py y envoie l'ID, que le proxy refuse (403).
 """
 from __future__ import annotations
 
@@ -23,6 +26,9 @@ def _explain(exc: Exception) -> str:
     use ») ; sa représentation complète, elle, est un pavé HTTP avec l'URL et
     l'ID du conteneur — inutile pour l'utilisateur."""
     explanation = getattr(exc, "explanation", None)
+    if explanation == "Forbidden":  # réponse du proxy, pas de Docker
+        return ("le proxy Docker n'autorise pas cette action sur ce conteneur — "
+                "vérifier la liste de noms de mc-socket-proxy dans le compose")
     if explanation:
         return str(explanation).strip('"() ')
     return str(exc)
@@ -95,7 +101,8 @@ class DockerProxyContainer:
     # « Internal Server Error » sans savoir quoi faire.
     def _do(self, action: str, verb: str, *args, **kwargs) -> None:
         try:
-            getattr(self._target(), action)(*args, **kwargs)
+            self._target()  # existe, et c'est bien le conteneur configuré
+            getattr(self._get_client().api, action)(self._name, *args, **kwargs)
         except UnauthorizedContainer:
             raise
         except ServerUnavailable:
@@ -161,7 +168,7 @@ class DockerServerDiscovery:
 def discover_minecraft_containers(configured: set[str], client=None) -> list[DetectedServer]:
     """Repère les conteneurs qui ressemblent à un serveur Minecraft (image
     contenant « minecraft », ou port 25565 exposé). N'utilise QUE le listage
-    autorisé par le proxy (CONTAINERS=1) — aucun droit supplémentaire.
+    autorisé par le proxy — aucun droit supplémentaire.
     Best-effort : proxy injoignable = liste vide, jamais d'erreur."""
     try:
         if client is None:

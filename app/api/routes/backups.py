@@ -135,6 +135,12 @@ def backups_page(request: Request):
     ctx = _nav_context(request, user, "backups")
     ctx["can_restore"] = user.can(Permission.BACKUP_RESTORE)
     ctx["can_manage"] = user.can(Permission.BACKUP_MANAGE)
+    # Bouton grisé AVANT le clic, avec sa raison (revue UX du 03/11/2026) :
+    # sans serveur en ligne, la sauvegarde échouait au bout d'une minute.
+    try:
+        ctx["backup_block_reason"] = request.app.state.service.backup_block_reason(user)
+    except DomainError:
+        ctx["backup_block_reason"] = ""
     try:
         profiles = request.app.state.service.backup_profiles_list(user)
         archives = request.app.state.service.list_backups(user)

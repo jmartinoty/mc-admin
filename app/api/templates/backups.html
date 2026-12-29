@@ -2,6 +2,9 @@
 {% block page %}
 <h1>Sauvegardes</h1>
 
+{% if backup_block_reason %}
+<p class="state-line">⏸ Sauvegardes en attente — {{ backup_block_reason }}.</p>
+{% endif %}
 {% if profiles %}
 <section class="profile-grid">
   {% for pv in profiles %}
@@ -30,9 +33,9 @@
         {% if scheduled %}
         {# profil planifié : il tourne tout seul — le lancement ad hoc reste
            possible mais discret (utile avant une manip risquée) #}
-        <button class="txtbtn" {% if operation_locked or not p.enabled %}disabled{% endif %}>Lancer maintenant</button>
+        <button class="txtbtn" {% if operation_locked or not p.enabled or backup_block_reason %}disabled{% endif %}{% if backup_block_reason %} title="{{ backup_block_reason }}"{% endif %}>Lancer maintenant</button>
         {% else %}
-        <button class="small" {% if operation_locked or not p.enabled %}disabled{% endif %}>Sauvegarder maintenant</button>
+        <button class="small" {% if operation_locked or not p.enabled or backup_block_reason %}disabled{% endif %}{% if backup_block_reason %} title="{{ backup_block_reason }}"{% endif %}>Sauvegarder maintenant</button>
         {% endif %}
       </form>
       {% if can_manage %}

@@ -5,6 +5,36 @@ Liste courte, par ordre antéchronologique, de chaque correctif — distincte du
 date, une ligne de constat, une ligne de cause/fix. Mise à jour à chaque bug
 fix, même hors release.
 
+## 2026-12-30
+
+- **Le proxy Docker laissait créer des conteneurs** — relevé par la revue du
+  30/12, confirmé sur banc isolé. L'ancien proxy, réglé pour permettre
+  démarrer/arrêter, acceptait aussi `create`, `exec` et `update` : une
+  compromission de mc-admin pouvait mener à root sur l'hôte. Fix : nouveau
+  proxy non-root qui n'accepte que lecture et start/stop/restart sur une liste
+  fermée de noms ; l'app désigne désormais les conteneurs par leur nom.
+  ⚠️ Demande une modification du Compose, APRÈS la mise à jour de l'image.
+
+## 2026-11-03
+
+- **Une sauvegarde lancée serveur arrêté échouait au bout d'une minute** —
+  constaté par Jeremy pendant le test réel du 02/11 (deux échecs pendant
+  une maintenance, un juste après « Rouvrir »). L'outil de sauvegarde
+  demande au serveur, par RCON, de suspendre l'écriture du monde ; serveur
+  arrêté, en maintenance ou encore en démarrage, il réessaie une minute
+  puis abandonne. Fix : les boutons sont grisés avec la raison, le service
+  refuse aussitôt, et une sauvegarde automatique est REPORTÉE au retour du
+  serveur le jour même au lieu d'échouer.
+- **« Le jeu ne répond pas — JEU-90 » pendant une fermeture voulue** —
+  relevé par la revue UX du 03/11. En maintenance, en restauration, pendant
+  un démarrage ou serveur arrêté, l'accueil affichait deux encarts d'erreur
+  pour des situations normales. Fix : des lignes d'état neutres ; JEU-90
+  est réservé au serveur allumé dont le jeu ne répond plus.
+- **Le préavis des maintenances programmées était tronqué** (« préavi »)
+  dans la largeur fixe des petits menus. Fix : le menu prend la largeur de
+  son libellé.
+
+
 ## 2026-11-02
 
 - **Appliquer une mise à jour de mc-admin pendant une maintenance aurait

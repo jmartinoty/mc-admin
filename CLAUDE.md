@@ -365,19 +365,37 @@ code/template n'atteint la prod que par une release (image ghcr), cf. §0.
 
 ## 7. Sécurité & garde-fous (NON négociables — justifiés dans le code)
 
-1. **Jamais `/var/run/docker.sock` dans l'app.** L'app parle à un
-   **`docker-socket-proxy`** (`tecnativa/docker-socket-proxy`) via
-   `DOCKER_HOST=tcp://mc-socket-proxy:2375`, avec une whitelist **minimale** :
-   `CONTAINERS=1` + `ALLOW_START/ALLOW_STOP/ALLOW_RESTARTS=1`. Tout le reste
-   (`EXEC`, `IMAGES`, `VOLUMES`, `NETWORKS`, `INFO`, `AUTH`…) = **0**.
-   - ⚠️ **Risque résiduel documenté** : le proxy filtre par **catégorie d'API
-     Docker**, **pas par nom de conteneur**. Donc `POST /containers/{id}/restart`
-     resterait techniquement possible sur *n'importe quel* conteneur.
-     **Mitigation** : l'app est configurée avec `MINECRAFT_CONTAINER` et son
-     `ContainerPort` **refuse explicitement toute cible ≠ ce conteneur**
-     (`UnauthorizedContainer`). Le proxy est la 2ᵉ barrière (pas d'exec, pas
-     d'images). `UPDATE`/recreate (V2) élargirait la surface → adapter dédié à
-     évaluer, pas d'élargissement aveugle du proxy.
+1. **Jamais `/var/run/docker.sock` dans l'app.** L'app parle à
+   `mc-socket-proxy` (`wollomatic/socket-proxy`, version et empreinte figées,
+   non-root, lecture seule, sans capacités) via
+   `DOCKER_HOST=tcp://mc-socket-proxy:2375`. Tout est refusé sauf :
+   - **lecture** : `/version`, `/_ping`, liste et inspection des conteneurs
+     (ni logs, ni fichiers, ni events) ;
+   - **start** : `minecraft` et les one-shots ; **stop** : `minecraft` et
+     `mc-doorman` ; **restart** : `minecraft`. Liste fermée de **NOMS**.
+
+   Règles à tenir :
+   - Agir par NOM : `client.api.start(nom)`, **jamais** `container.start()`,
+     qui envoie l'ID et serait refusé (403). Un test le vérifie.
+   - Tout nouveau conteneur piloté s'ajoute à la liste du compose, pour la seule
+     action dont il a besoin. Jamais de motif large, jamais `create`/`exec`.
+   - Toute modification du filtre se vérifie avec
+     `scripts/bench_socket_proxy.py`, sur un moteur Docker jetable.
+   - **Ordre de déploiement** : l'image de l'app D'ABORD, le proxy ENSUITE.
+     L'app agit par nom avec l'ancien proxy comme avec le nouveau ; l'inverse
+     (ancienne app, nouveau proxy) casse start/stop/restart.
+   - L'app garde son propre refus de toute cible ≠ conteneur configuré
+     (`UnauthorizedContainer`).
+
+   Historique : jusqu'au 30/12/2026, `tecnativa/docker-socket-proxy` était
+   décrit ici comme une whitelist minimale. C'était FAUX : `CONTAINERS=1` +
+   `POST=1` y autorisent tout `/containers`, `create` et `exec` compris, donc
+   root sur l'hôte. `POST=0` coupe aussi start/stop : aucune combinaison de ses
+   variables ne convient.
+   - ⚠️ **Risques résiduels** : l'inspection reste ouverte sur TOUS les
+     conteneurs de l'hôte, variables d'environnement comprises (la découverte
+     des serveurs et la surveillance des compagnons s'en servent). mc-admin
+     tourne encore en root dans son conteneur.
 2. **RCON jamais publié.** Le port `25575` reste **interne** au réseau Docker
    (`mc_playit`), non mappé sur l'hôte. `RCON_PASSWORD` vient de l'env/secret.
    → Le conteneur `minecraft` doit définir `RCON_PASSWORD` (voir README §Intégration).
