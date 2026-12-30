@@ -1643,7 +1643,6 @@ class TestServersPage(ApiTestBase):
             "csrf_token": self.page_csrf()})
         self.assertEqual(res.status_code, 303)
         self.assertEqual(self.servers.servers[1].id, "serveur-cr-atif".replace("--", "-"))
-        self.assertIn("multi-serveur", self.client.get("/servers").text)  # flash + statut
 
     def test_added_server_on_fresh_install_shows_restart_hint(self):
         # install fraîche : aucun serveur -> ajout -> « prendra effet au redémarrage »
@@ -2689,7 +2688,7 @@ class TestUsersPage(ApiTestBase):
     def test_create_account_and_login_with_it(self):
         self.login("jeremy", "owner-pw")
         res = self.client.post("/actions/users/add", data={
-            "username": "copain", "role": "friend", "password": "motdepasse-copain",
+            "username": "copain", "access": "principal", "password": "motdepasse-copain",
             "csrf_token": self.page_csrf()})
         self.assertEqual(res.status_code, 303)
         self.assertIn("phase=account_created account=copain", self.audit.entries[-1].detail)
@@ -2705,11 +2704,11 @@ class TestUsersPage(ApiTestBase):
     def test_create_rejects_duplicates_and_weak_password(self):
         self.login("jeremy", "owner-pw")
         self.client.post("/actions/users/add", data={
-            "username": "jeremy", "role": "friend", "password": "motdepasse-x",
+            "username": "jeremy", "access": "principal", "password": "motdepasse-x",
             "csrf_token": self.page_csrf()})
         self.assertIn("existe déjà", self.client.get("/users").text)
         self.client.post("/actions/users/add", data={
-            "username": "fragile", "role": "friend", "password": "court",
+            "username": "fragile", "access": "principal", "password": "court",
             "csrf_token": self.page_csrf()})
         self.assertNotIn("fragile", self.client.get("/users").text.split("Créer un compte")[0])
 
@@ -2721,7 +2720,7 @@ class TestUsersPage(ApiTestBase):
 
         self.client.post("/actions/users/add", data={
             "username": "fragile",
-            "role": "friend",
+            "access": "principal",
             "password": "motdepasse-fragile",
             "csrf_token": self.page_csrf(),
         })
@@ -2787,7 +2786,7 @@ class TestUsersPage(ApiTestBase):
         sid = self._traces("copain")
         self.login("jeremy", "owner-pw")
         self.client.post("/actions/users/add", data={
-            "username": "copain", "role": "friend", "password": "motdepasse-copain",
+            "username": "copain", "access": "principal", "password": "motdepasse-copain",
             "csrf_token": self.page_csrf()})
         self.assertFalse(self.client.app.state.sessions.is_valid(sid, "copain"))
         token = CSRF_RE.search(self.client.get("/").text).group(1)
@@ -2847,29 +2846,28 @@ class TestUsersPage(ApiTestBase):
         users, _ = load_rbac(self.roles_path, self.users_store_path)
         self.assertNotIn("sam", users)
 
-    def test_change_role_of_migrated_account_persists(self):
+    def test_change_rights_of_migrated_account_persists(self):
         self.login("jeremy", "owner-pw")
-        res = self.client.post("/actions/users/role", data={
-            "username": "sam", "role": "admin", "csrf_token": self.page_csrf()})
+        res = self.client.post("/actions/users/rights", data={
+            "username": "sam", "access": "principal", "rights": "principal:RESTART",
+            "csrf_token": self.page_csrf()})
         self.assertEqual(res.status_code, 303)
-        self.assertIn("phase=role_changed account=sam role=admin", self.audit.entries[-1].detail)
+        self.assertIn("phase=rights_changed account=sam", self.audit.entries[-1].detail)
         token = CSRF_RE.search(self.client.get("/").text).group(1)
         self.client.post("/logout", data={"csrf_token": token})
         self.login("sam", "friend-pw")
-        self.assertEqual(self.client.post(                 # sam a les droits admin, effectifs de suite
+        self.assertEqual(self.client.post(                 # droit effectif tout de suite
             "/actions/restart", data={"csrf_token": self.page_csrf()}).status_code, 303)
-        from config import load_rbac                       # et le rôle tient au redémarrage
+        from config import load_rbac                       # et il tient au redémarrage
         users, _ = load_rbac(self.roles_path, self.users_store_path)
-        self.assertEqual(users["sam"].role.name, "admin")
+        self.assertEqual({p.value for p in users["sam"].role.permissions}, {"STATUS", "RESTART"})
 
-    def test_change_role_guards(self):
+    def test_cannot_change_own_rights(self):
         self.login("jeremy", "owner-pw")
-        self.client.post("/actions/users/role", data={
-            "username": "jeremy", "role": "friend", "csrf_token": self.page_csrf()})
-        self.assertIn("son propre rôle", self.client.get("/users").text)  # anti-lockout
-        self.client.post("/actions/users/role", data={
-            "username": "sam", "role": "superadmin", "csrf_token": self.page_csrf()})
-        self.assertIn("rôle inconnu", self.client.get("/users").text)
+        self.client.post("/actions/users/rights", data={
+            "username": "jeremy", "csrf_token": self.page_csrf()})
+        self.assertIn("ses propres droits", self.client.get("/users").text)  # anti-lockout
+        self.assertEqual(self.client.get("/users").status_code, 200)
 
 
 @unittest.skipUnless(HAS_HTTP_STACK, "fastapi/httpx requis")
@@ -3458,7 +3456,7 @@ class TestServerMap(ApiTestBase):
 class TestAppUpdate(ApiTestBase):
     # Versions RELATIVES à APP_VERSION : un bump de version ne doit jamais
     # casser ces tests (vécu au passage 0.9.0 -> 0.10.0).
-    NEWER_VERSION = "0.99.0"
+    NEWER_VERSION = "99.0.0"
 
     def _announce(self, version=NEWER_VERSION):
         from domain.model import AppRelease
@@ -3546,7 +3544,7 @@ class TestAppUpdate(ApiTestBase):
         self.login("jeremy", "owner-pw")
         self.client.post("/actions/app-update/snooze", data={"csrf_token": self.page_csrf()})
         self.assertNotIn("Mise à jour de mc-admin disponible", self.client.get("/").text)
-        self._announce(version="0.100.0")                          # une nouveauté sort entre-temps
+        self._announce(version="100.0.0")                          # une nouveauté sort entre-temps
         self.assertIn("Mise à jour de mc-admin disponible", self.client.get("/").text)
 
     def test_snooze_without_verdict_shows_flash_error(self):
@@ -3974,7 +3972,7 @@ class TestNomDeCompte(ApiTestBase):
     def _creer(self, username: str):
         return self.client.post("/actions/users/add", data={
             "username": username, "password": "motdepasse-solide",
-            "role": "friend", "csrf_token": self.page_csrf()})
+            "access": "principal", "csrf_token": self.page_csrf()})
 
     def test_seize_caracteres_passent(self):
         self._creer("PseudoMinecraf16")
@@ -4214,13 +4212,15 @@ class TestEtatsHonnetes(MaintenanceFixture):
         self.assertIn("Sauvegardes en attente", page)
         self.assertIn("disabled title=", page)
 
-    def test_pas_d_ajout_de_serveur_tant_qu_un_seul_est_gere(self):
+    def test_un_second_serveur_peut_etre_ajoute(self):
         self.login("jeremy", "owner-pw")
         page = self.client.get("/servers").text
-        self.assertNotIn("Ajouter un serveur", page)
-        self.assertNotIn('class="txtbtn js-detected-add"', page)   # pas de bouton « Ajouter »
-        self.assertNotIn('id="serverAddForm"', page)
+        self.assertIn("Ajouter un serveur", page)
+        self.assertIn('class="txtbtn js-detected-add"', page)
+        self.assertIn('name="rcon_password"', page)
         self.assertNotIn("V7", page)                     # plus de vocabulaire de roadmap
         self.servers.servers = []                        # premier lancement
         page = self.client.get("/servers").text
         self.assertIn("Ajouter un serveur", page)
+        # Le premier garde son mot de passe dans l'environnement.
+        self.assertNotIn('name="rcon_password"', page)

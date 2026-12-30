@@ -801,9 +801,41 @@ commençant par les sauvegardes ; « ajouter un serveur » viendra ensuite.
   image *minecraft-server* ou port 25565) proposés à l'ajout préremplis ;
   formulaire manuel. Le premier serveur ajouté sur une install fraîche
   prend effet après redémarrage de mc-admin (adapters construits au
-  démarrage) ; les entrées suivantes attendent la V7 (multi-serveur +
-  mode « hôte » sans Docker — les ports rendent ça possible sans toucher
-  au domaine). Après /setup, l'utilisateur atterrit sur /servers.
+  démarrage) ; les entrées suivantes : voir V7.1. Après /setup, l'utilisateur atterrit sur /servers.
+- **V7.1 Multi-serveurs, lot 1 (pilotage)** : ✅ implémenté sur
+  `claude/multi-servers`, publié en 2.0.0. Le premier serveur de `servers.json` est le principal :
+  adresses nues, inchangées. Les autres vivent sous `/s/<id>/…` :
+  `ServerScopeMiddleware` retire le préfixe avant le routage et le remet sur
+  les redirections ; une route lit son service par `service_of(request)`
+  (JAMAIS `app.state.service`), un gabarit préfixe ses liens par
+  `{{ base }}`. `ServerRegistry` : un `AdminService` + ses tâches de fond
+  par serveur, ajout à chaud, serveur cassé écarté sans bloquer les autres.
+  État dans `/data/servers/<id>/`, mot de passe RCON compris (0600, jamais
+  de repli sur celui du principal) ; fichiers de jeu lus dans
+  `SERVERS_ROOT/<id>/` (vide = pas de lecture). Pas de sauvegarde,
+  restauration, maintenance, mise à jour du jeu, ni métriques TPS pour eux.
+  Le conteneur doit aussi figurer dans la liste du proxy Docker.
+  Garde-fou : `tests/test_multi_servers.py` (liens, actions, fichiers).
+- **V7.1 lot 2 (droits par serveur)** : ✅ implémenté sur la même branche,
+  publié en 2.0.0. Un compte a un rôle PAR serveur : `users` de `users.json` pour
+  le principal (« none » = aucun accès), `server_access` pour les autres
+  (absent = refus). `_current()` renvoie le compte avec son rôle SUR LE
+  SERVEUR VISÉ : routes, gabarits et `AdminService` ne savent rien du reste ;
+  sans accès, 404. Relu à chaque requête, un retrait est immédiat. Une page
+  globale (`is_global_path`) utilise le rôle du principal. Rôle intégré
+  `server_owner` ; `SERVER_MANAGE`, `USER_MANAGE` et `RCON_RAW` ne
+  s'accordent JAMAIS au titre d'un serveur (`domain/rbac.py`), et qui a
+  `SERVER_MANAGE` garde son rôle partout. Jeton d'API lié à un seul serveur.
+  Les droits se cochent PAR COMPTE et par serveur (`/users/rights`), stockés
+  « perms:KICK,LOGS_VIEW » à la place du nom de rôle, limités à
+  `rbac.GRANTABLE`. Les rôles ne sont plus que des modèles qui préremplissent
+  les cases : les modifier ne touche aucun compte (les jetons d'API, si).
+  Modèles composés dans l'UI : `/data/custom_roles.json` ; un rôle livré ou
+  de roles.yml n'est jamais remplacé. Une version antérieure ne sait pas lire
+  « perms: » : après un retour arrière, ces comptes ne se connectent plus.
+  Nouvelle permission = l'ajouter à `PERMISSION_GROUPS` (test bloquant).
+  Garde-fou : `tests/test_server_access.py` balaie TOUTES les routes ; une
+  route qui répond à un compte sans droit doit y être inscrite.
 - **V6.4 Comptes + finitions** : ✅ implémenté. Page `/users` (owner,
   `Permission.USER_MANAGE`) : création (rôle + mot de passe initial),
   réinitialisation de mot de passe, changement de rôle, suppression —

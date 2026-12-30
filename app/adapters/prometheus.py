@@ -34,7 +34,11 @@ _SPARK_STEP_SECONDS = 1800
 
 class PrometheusMetrics:
     def __init__(self, base_url: str, specs: list[dict], fetch=None, timeout: float = 3.0,
-                 range_timeout: float = 10.0) -> None:
+                 range_timeout: float = 10.0, game_metrics: bool = True) -> None:
+        # Les métriques du jeu (TPS, MSPT, entités) ne disent pas de quel
+        # serveur elles viennent. False = serveur supplémentaire : mieux vaut
+        # ne rien afficher que les chiffres du serveur principal.
+        self._game_metrics = game_metrics
         self._base = base_url.rstrip("/")
         self._specs = list(specs)
         self._timeout = timeout
@@ -208,6 +212,8 @@ class PrometheusMetrics:
         était là quand ça a ramé ? » — les deux courbes doivent partager
         leur axe pour y répondre (review du 24/08/2026)."""
         pas, fenetre = self._pas_pour(max(end - start, 1.0))
+        if not self._game_metrics:
+            return MsptSeries(start=start, end=end, step=pas, points=(), players=())
         points = self._fetch_series(
             f'max_over_time(minecraft_mspt{{type="mean"}}[{fenetre}])', start, end, pas)
         players = self._fetch_series(
@@ -216,6 +222,10 @@ class PrometheusMetrics:
                           points=points or (), players=players or ())
 
     def performance(self, history_hours: int = 24) -> PerformanceSnapshot:
+        if not self._game_metrics:
+            return PerformanceSnapshot(
+                tps=None, mspt_mean=None, mspt_max=None,
+                entities_total=None, entity_top=(), chunks=())
         tps = self._query_value("minecraft_tps")
         mspt_mean = self._query_value('minecraft_mspt{type="mean"}')
         mspt_max = self._query_value('minecraft_mspt{type="max"}')

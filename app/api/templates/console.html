@@ -5,9 +5,9 @@
   <p class="muted">
     Commande RCON arbitraire, sans restriction — équivalent à la console du
     serveur. Chaque commande est journalisée dans le
-    <a href="/audit">journal d'audit</a>.
+    <a href="{{ base }}/audit">journal d'audit</a>.
   </p>
-  <form method="post" action="/actions/rcon" class="js-confirm-form" data-confirm="Exécuter cette commande RCON ? Aucune confirmation supplémentaire ne sera demandée.">
+  <form method="post" action="{{ base }}/actions/rcon" class="js-confirm-form" data-confirm="Exécuter cette commande RCON ? Aucune confirmation supplémentaire ne sera demandée.">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input name="command" placeholder="ex. say Bonjour, whitelist list, time set day…"
            required autocomplete="off" autofocus>

@@ -55,8 +55,8 @@ class ServersMixin:
     def add_server(self, user: User, name: str, container: str,
                    rcon_host: str, rcon_port: int, world_dir: str = "world") -> ServerEntry:
         """Enregistre un serveur (assistant V6.3). Le premier enregistré
-        devient le serveur piloté APRÈS redémarrage de mc-admin (les adapters
-        sont construits au démarrage) ; les suivants attendent la V7."""
+        devient le serveur principal APRÈS redémarrage de mc-admin ; les
+        suivants sont pris en charge à chaud par le registre."""
         self._authorize(user, Permission.SERVER_MANAGE)
         if self._servers is None:
             raise InvalidGameValue("gestion des serveurs non configurée")
@@ -68,6 +68,10 @@ class ServersMixin:
                 raise InvalidGameValue(f"{label} invalide : {value!r}")
         if not (0 < int(rcon_port) < 65536):
             raise InvalidGameValue(f"port RCON invalide : {rcon_port}")
+        if any(srv.container == container.strip() for srv in self._servers.list_servers()):
+            # Deux services sur un même conteneur : deux planificateurs
+            # agiraient dessus sans se connaître.
+            raise InvalidGameValue(f"conteneur déjà administré : {container.strip()}")
         from adapters.backup_profiles import slugify
         slug = slugify(name)
         existing = {srv.id for srv in self._servers.list_servers()}
@@ -206,11 +210,31 @@ class ServersMixin:
         self._record(user, Permission.SERVER_MANAGE, "allowed",
                      f"phase=server_address_updated server={server_id} address={address or '(effacée)'}")
 
+    def own_server(self, user: User) -> ServerEntry | None:
+        """Fiche du serveur piloté par ce service — lecture, tous rôles."""
+        self._authorize(user, Permission.STATUS)
+        return self._own_entry()
+
+    def _own_entry(self) -> ServerEntry | None:
+        servers = self._servers.list_servers() if self._servers else []
+        if self._server_id is None:
+            return servers[0] if servers else None
+        return next((srv for srv in servers if srv.id == self._server_id), None)
+
+    def record_rcon_secret_change(self, user: User, server_id: str) -> None:
+        """Trace du changement de mot de passe RCON (jamais sa valeur). Lève
+        AVANT l'écriture si le droit manque ou si le serveur n'existe pas."""
+        self._authorize(user, Permission.SERVER_MANAGE)
+        if not any(s.id == server_id for s in (self._servers.list_servers() if self._servers else [])):
+            raise InvalidGameValue(f"serveur inconnu : {server_id}")
+        self._record(user, Permission.SERVER_MANAGE, "allowed",
+                     f"phase=server_rcon_secret_updated server={server_id}")
+
     def server_address(self, user: User) -> str:
         """Adresse à afficher sur le tableau de bord — lecture, tous rôles."""
         self._authorize(user, Permission.STATUS)
-        first = next(iter(self._servers.list_servers()), None) if self._servers else None
-        return first.address if first else ""
+        own = self._own_entry()
+        return own.address if own else ""
 
     _MAP_URL_RE = re.compile(r"^https?://\S{1,200}$")
 
@@ -238,8 +262,8 @@ class ServersMixin:
     def server_map_url(self, user: User) -> str:
         """URL de la carte à afficher (page Carte) — lecture, tous rôles."""
         self._authorize(user, Permission.STATUS)
-        first = next(iter(self._servers.list_servers()), None) if self._servers else None
-        return first.map_url if first else ""
+        own = self._own_entry()
+        return own.map_url if own else ""
 
     def test_map_url(self, user: User, map_url: str) -> tuple[bool, str]:
         """Teste EN DIRECT une adresse de carte (assistant page Carte).
@@ -279,7 +303,9 @@ class ServersMixin:
         except Exception:  # noqa: BLE001
             checks.append(ConnectionCheck(
                 "rcon", "Console RCON", False,
-                "ne répond pas — vérifier RCON_HOST/RCON_PORT/RCON_PASSWORD et que le serveur est démarré"))
+                "ne répond pas — vérifier RCON_HOST/RCON_PORT/RCON_PASSWORD et que le serveur est démarré"
+                if self._server_id is None else
+                "ne répond pas — vérifier l'hôte, le port, le mot de passe RCON et que le serveur est démarré"))
         try:
             lines = self._logs.recent(5)
             if lines:
@@ -333,6 +359,9 @@ class ServersMixin:
                 checks.append(ConnectionCheck(
                     "workers", "Outils one-shot", False,
                     "état des outils illisible via le proxy Docker"))
+        if self._server_id is not None:
+            # Outils du serveur principal : leur absence n'est pas une panne.
+            checks = [c for c in checks if c.key not in ("backups", "backup_tool")]
         return checks
 
     def set_alert_thresholds(self, user: User, mspt_threshold_ms: float,

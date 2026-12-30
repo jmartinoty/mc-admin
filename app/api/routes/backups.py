@@ -14,8 +14,10 @@ from api.routes.common import (
     _redirect_target,
     _require_csrf,
     flash_error,
+    is_main_server,
     templates,
 )
+from api.server_scope import service_of
 from domain.errors import DomainError, PermissionDenied
 from domain.model import Permission
 
@@ -134,16 +136,16 @@ def backups_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     ctx = _nav_context(request, user, "backups")
     ctx["can_restore"] = user.can(Permission.BACKUP_RESTORE)
-    ctx["can_manage"] = user.can(Permission.BACKUP_MANAGE)
+    ctx["can_manage"] = user.can(Permission.BACKUP_MANAGE) and is_main_server(request)
     # Bouton grisé AVANT le clic, avec sa raison (revue UX du 03/11/2026) :
     # sans serveur en ligne, la sauvegarde échouait au bout d'une minute.
     try:
-        ctx["backup_block_reason"] = request.app.state.service.backup_block_reason(user)
+        ctx["backup_block_reason"] = service_of(request).backup_block_reason(user)
     except DomainError:
         ctx["backup_block_reason"] = ""
     try:
-        profiles = request.app.state.service.backup_profiles_list(user)
-        archives = request.app.state.service.list_backups(user)
+        profiles = service_of(request).backup_profiles_list(user)
+        archives = service_of(request).list_backups(user)
         # Onglets : Toutes + un par profil + Sécurité.
         type_labels = {"all": "Toutes"}
         type_labels.update({p.id: p.name for p in profiles})
@@ -161,7 +163,7 @@ def backups_page(request: Request):
             else [a for a in archives if _archive_type(a.filename, profiles) == archive_filter]
         )
         # Vue par profil pour les cartes : dernière archive, volume, verdicts.
-        checks = request.app.state.service.archive_checks(user)
+        checks = service_of(request).archive_checks(user)
         profile_views = []
         for profile in profiles:
             own = [a for a in archives if a.filename.startswith(f"{profile.dest}/")]
@@ -191,10 +193,10 @@ def backups_page(request: Request):
         ctx["archive_groups"] = _archive_timeline(ctx["archive_views"])
         ctx["archive_counts"] = archive_counts
         ctx["archive_checks"] = checks
-        ctx["archive_checking"] = request.app.state.service.archive_checking(user)
+        ctx["archive_checking"] = service_of(request).archive_checking(user)
         ctx["backup_total_bytes"] = sum(a.size_bytes for a in archives)
-        ctx["backup_free_bytes"] = request.app.state.service.backup_free_bytes(user)
-        history, saturation = request.app.state.service.storage_overview(user)
+        ctx["backup_free_bytes"] = service_of(request).backup_free_bytes(user)
+        history, saturation = service_of(request).storage_overview(user)
         ctx["storage_total_series"] = [sum(p.families.values()) for p in history]
         ctx["storage_saturation"] = saturation
         ctx["storage_families"] = dict(history[-1].families) if history else {}
@@ -212,7 +214,7 @@ def backup_restore_preflight(request: Request, filename: str):
     if user is None:
         return {"authenticated": False, "ok": False, "issues": ["non authentifié"]}
     try:
-        issues = request.app.state.service.restore_preflight(user, filename)
+        issues = service_of(request).restore_preflight(user, filename)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -226,7 +228,7 @@ def backup_download(request: Request, filename: str):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        path = request.app.state.service.backup_download_path(user, filename)
+        path = service_of(request).backup_download_path(user, filename)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -262,8 +264,8 @@ def archive_checks_status(request: Request):
     if user is None:
         return {"authenticated": False}
     try:
-        checks = request.app.state.service.archive_checks(user)
-        checking = request.app.state.service.archive_checking(user)
+        checks = service_of(request).archive_checks(user)
+        checking = service_of(request).archive_checking(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return {
@@ -287,7 +289,7 @@ def action_dismiss_activity_result(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.dismiss_activity_result(user)
+        service_of(request).dismiss_activity_result(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     return RedirectResponse(_redirect_target(redirect_to, "/backups"), status_code=303)
@@ -323,7 +325,7 @@ def action_profile_create(
     try:
         cats, h, daily, days, months = _profile_form_fields(
             include, hours, time_hhmm, retention_daily_days, retention_monthly_months)
-        profile = request.app.state.service.create_backup_profile(
+        profile = service_of(request).create_backup_profile(
             user, name, cats, hours=h, daily_at=daily,
             retention_daily_days=days, retention_monthly_months=months)
         request.session["flash"] = f"Configuration « {profile.name} » créée."
@@ -353,7 +355,7 @@ def action_profile_update(
     try:
         cats, h, daily, days, months = _profile_form_fields(
             include, hours, time_hhmm, retention_daily_days, retention_monthly_months)
-        profile = request.app.state.service.update_backup_profile(
+        profile = service_of(request).update_backup_profile(
             user, profile_id, name, cats, hours=h, daily_at=daily,
             retention_daily_days=days, retention_monthly_months=months)
         request.session["flash"] = f"Configuration « {profile.name} » mise à jour."
@@ -371,7 +373,7 @@ def action_profile_run(request: Request, profile_id: str, csrf_token: str = Form
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.trigger_profile_backup(user, profile_id)
+        service_of(request).trigger_profile_backup(user, profile_id)
         request.session["flash"] = "Sauvegarde déclenchée."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -388,7 +390,7 @@ def action_profile_toggle(request: Request, profile_id: str,
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.toggle_backup_profile(user, profile_id, enabled == "1")
+        service_of(request).toggle_backup_profile(user, profile_id, enabled == "1")
         request.session["flash"] = "Configuration reprise." if enabled == "1" else "Configuration suspendue."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -404,7 +406,7 @@ def action_profile_delete(request: Request, profile_id: str, csrf_token: str = F
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.delete_backup_profile(user, profile_id)
+        service_of(request).delete_backup_profile(user, profile_id)
         request.session["flash"] = "Configuration supprimée — ses archives sont conservées."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -420,12 +422,12 @@ def action_profile_retention(request: Request, profile_id: str, csrf_token: str 
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        profile = next((p for p in request.app.state.service.backup_profiles_list(user)
+        profile = next((p for p in service_of(request).backup_profiles_list(user)
                         if p.id == profile_id), None)
         if profile is None or not profile.retention_daily_days:
             request.session["flash"] = "Aucune rétention configurée pour cette configuration."
         else:
-            deleted = request.app.state.service.apply_backup_retention(
+            deleted = service_of(request).apply_backup_retention(
                 user, daily_days=profile.retention_daily_days,
                 monthly_months=profile.retention_monthly_months, prefix=f"{profile.dest}/")
             request.session["flash"] = (
@@ -450,7 +452,7 @@ def action_retention_apply(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        deleted = request.app.state.service.apply_backup_retention(
+        deleted = service_of(request).apply_backup_retention(
             user, daily_days=int(daily_days), monthly_months=int(monthly_months)
         )
         request.session["flash"] = (
@@ -471,7 +473,7 @@ def action_restore(request: Request, filename: str = Form(...), csrf_token: str 
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        outcome = request.app.state.service.restore_backup(user, filename)
+        outcome = service_of(request).restore_backup(user, filename)
         if outcome == "pending":
             request.session["flash"] = (
                 "Sauvegarde de sécurité du monde actuel en cours — la restauration "

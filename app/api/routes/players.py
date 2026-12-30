@@ -7,6 +7,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from api.routes.common import _current, _nav_context, _redirect_target, _require_csrf, flash_error, templates
+from api.server_scope import service_of
 from domain.errors import DomainError, PermissionDenied
 from domain.model import Permission, PlayerSummary
 
@@ -68,7 +69,7 @@ def _forget_session_name(request: Request, key: str, player: str) -> None:
 
 
 def _player_detail_context(request: Request, user, player_name: str) -> dict:
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         summary, sessions, stats = svc.player_detail(user, player_name)
     except PermissionDenied as exc:
@@ -170,7 +171,7 @@ def players_page(request: Request):
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    svc = request.app.state.service
+    svc = service_of(request)
     ctx = _nav_context(request, user, "players")
     can_kick = user.can(Permission.KICK)
     can_bans = user.can(Permission.BAN_MANAGE)
@@ -283,7 +284,7 @@ def whitelist_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     ctx = _nav_context(request, user, "whitelist")
     try:
-        ctx["whitelist"] = request.app.state.service.whitelist(user)
+        ctx["whitelist"] = service_of(request).whitelist(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError:
@@ -310,10 +311,10 @@ def op_page(request: Request):
     ctx["op_levels"] = _OP_LEVELS
     ctx["pending_op_levels"] = {}
     try:
-        ctx["ops"] = request.app.state.service.ops(user)
+        ctx["ops"] = service_of(request).ops(user)
         ctx["pending_op_levels"] = {
             item.name.lower(): item
-            for item in request.app.state.service.pending_op_levels(user)
+            for item in service_of(request).pending_op_levels(user)
         }
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -329,8 +330,8 @@ def bans_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     ctx = _nav_context(request, user, "bans")
     try:
-        ctx["bans"] = request.app.state.service.bans(user)
-        pending = request.app.state.service.pending_unbans(user)
+        ctx["bans"] = service_of(request).bans(user)
+        pending = service_of(request).pending_unbans(user)
         ctx["pending_by_player"] = {p.player: p.unban_at for p in pending}
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -356,10 +357,10 @@ def action_ban(
     try:
         hours_value = float(hours) if hours.strip() else 0.0
         if hours_value > 0:
-            request.app.state.service.ban_temporary(user, player.strip(), hours_value, reason)
+            service_of(request).ban_temporary(user, player.strip(), hours_value, reason)
             request.session["flash"] = f"Bannissement temporaire ({hours_value:g}h) : {player.strip()}"
         else:
-            request.app.state.service.ban(user, player.strip(), reason)
+            service_of(request).ban(user, player.strip(), reason)
             request.session["flash"] = f"Bannissement : {player.strip()}"
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -380,7 +381,7 @@ def action_pardon(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        result = request.app.state.service.pardon(user, player.strip())
+        result = service_of(request).pardon(user, player.strip())
         request.session["flash"] = result
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -402,7 +403,7 @@ def action_kick(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        result = request.app.state.service.kick(user, player.strip(), reason)
+        result = service_of(request).kick(user, player.strip(), reason)
         request.session["flash"] = result
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -426,7 +427,7 @@ def action_whitelist_add(
     _require_csrf(request, csrf_token)
     player_name = player.strip()
     try:
-        result = request.app.state.service.whitelist_add(user, player_name)
+        result = service_of(request).whitelist_add(user, player_name)
         _remember_session_name(request, "whitelist_hints", player_name)
         request.session["flash"] = f"Whitelist : {result}"
     except PermissionDenied as exc:
@@ -451,7 +452,7 @@ def action_whitelist_remove(
     _require_csrf(request, csrf_token)
     player_name = player.strip()
     try:
-        result = request.app.state.service.whitelist_remove(user, player_name)
+        result = service_of(request).whitelist_remove(user, player_name)
         _forget_session_name(request, "whitelist_hints", player_name)
         request.session["flash"] = f"Whitelist : {result}"
     except PermissionDenied as exc:
@@ -477,11 +478,11 @@ def action_op_add(
     _require_csrf(request, csrf_token)
     try:
         level_value = int(level)
-        result = request.app.state.service.op_add(user, player.strip(), level_value)
+        result = service_of(request).op_add(user, player.strip(), level_value)
         pending = next(
             (
                 item
-                for item in request.app.state.service.pending_op_levels(user)
+                for item in service_of(request).pending_op_levels(user)
                 if item.name.lower() == player.strip().lower()
             ),
             None,
@@ -511,7 +512,7 @@ def action_op_remove(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        result = request.app.state.service.op_remove(user, player.strip())
+        result = service_of(request).op_remove(user, player.strip())
         request.session["flash"] = f"Opérateurs : {result}"
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc

@@ -67,6 +67,22 @@ def current_server_version(prometheus_url: str, fetch=None) -> str | None:
         return None
 
 
+class NotConfiguredUpdater:
+    """Serveur sans outil de mise à jour (serveurs supplémentaires)."""
+
+    def check(self) -> UpdateStatus:
+        raise UpdateUnavailable("mise à jour non disponible pour ce serveur")
+
+    def apply(self) -> None:
+        raise UpdateUnavailable("mise à jour non disponible pour ce serveur")
+
+    def is_running(self) -> bool:
+        return False
+
+    def exit_code(self) -> int | None:
+        return None
+
+
 class MinecraftUpdater:
     def __init__(
         self,

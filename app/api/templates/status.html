@@ -32,13 +32,13 @@
   </p>
   {% if can_maintenance %}
   <div class="maint-actions">
-    <form method="post" action="/actions/maintenance/end" class="js-confirm-form"
+    <form method="post" action="{{ base }}/actions/maintenance/end" class="js-confirm-form"
           data-confirm="Rouvrir le serveur maintenant ? Le portier est relevé, puis Minecraft redémarre (quelques minutes avant qu'il accepte les joueurs).">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <button class="small primary">Rouvrir maintenant</button>
     </form>
     {% if mv %}
-    <form method="post" action="/actions/maintenance/reopen" class="maint-reopen">
+    <form method="post" action="{{ base }}/actions/maintenance/reopen" class="maint-reopen">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <label>Réouverture automatique à
         <input type="time" name="reopen_at" value="{{ mv.reopen_value }}">
@@ -58,7 +58,7 @@
   </div>
   <p class="muted">Les joueurs connectés sont prévenus dans le jeu jusqu'à la fermeture.</p>
   {% if can_maintenance %}
-  <form method="post" action="/actions/maintenance/cancel">
+  <form method="post" action="{{ base }}/actions/maintenance/cancel">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <button class="small">Annuler la fermeture</button>
   </form>
@@ -160,7 +160,7 @@
           {% if game_state in ("maintenance", "restoring") %}
           <button class="small" disabled title="La mise à jour reprend à la réouverture du serveur">Mettre à jour…</button>
           {% else %}
-          <form method="post" action="/actions/update" class="inline js-confirm-form"
+          <form method="post" action="{{ base }}/actions/update" class="inline js-confirm-form"
                 data-confirm="Mettre à jour le serveur{{ ' vers la ' ~ update.latest_version if update.latest_version }} ? Il sera brièvement coupé (pull de l'image + recréation du conteneur)."
                 {% if status.players_online or not status.players_available %}data-confirm-check="Forcer même si des joueurs sont connectés" data-confirm-check-name="force"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -171,7 +171,7 @@
         {% endif %}
         {% endif %}
         {% if mod_count is not none %}
-          <a href="/mods">{{ mod_count }} mod{{ "s" if mod_count != 1 else "" }} installé{{ "s" if mod_count != 1 else "" }}</a>
+          <a href="{{ base }}/mods">{{ mod_count }} mod{{ "s" if mod_count != 1 else "" }} installé{{ "s" if mod_count != 1 else "" }}</a>
         {% endif %}
       </div>
       {% endif %}
@@ -179,7 +179,7 @@
 
     <div class="iconbtns">
       {% if can_start %}
-      <form method="post" action="/actions/start">
+      <form method="post" action="{{ base }}/actions/start">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="ibtn play"{% if game_state in ("maintenance", "restoring") %} disabled title="{{ closed_reason }}"{% elif running %} disabled title="Le serveur tourne déjà"{% endif %}>
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>Démarrer
@@ -197,7 +197,7 @@
       </button>
       {% endif %}
       {% if can_stop %}
-      <form method="post" action="/actions/stop" class="js-confirm-form"
+      <form method="post" action="{{ base }}/actions/stop" class="js-confirm-form"
             data-confirm="Arrêter le serveur ? Il restera éteint jusqu'à un démarrage manuel.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button class="ibtn stop"{% if not running %} disabled title="Le serveur est déjà arrêté"{% endif %}>
@@ -234,7 +234,7 @@
        23/08/2026) : le nombre de joueurs vers leur page, les mesures de
        ressources vers Performances. Un lien, pas un bouton : on peut l'ouvrir
        dans un onglet, et il reste utilisable sans JavaScript. #}
-    {% set cible = "/players" if m.key == "players" else "/performance" %}
+    {% set cible = base ~ ("/players" if m.key == "players" else "/performance") %}
     <a class="metric metric-lien" href="{{ cible }}"
        title="Voir le détail : {{ m.label }}">
       <div class="metric-value">
@@ -274,7 +274,7 @@
 <dialog class="player-dialog" id="maintenanceDialog"
         aria-labelledby="maintenanceDialogTitle" aria-describedby="maintenanceDialogDescription">
   <div class="player-dialog-box">
-    <form method="post" action="/actions/maintenance">
+    <form method="post" action="{{ base }}/actions/maintenance">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <h2 id="maintenanceDialogTitle">Fermer pour maintenance</h2>
       <p class="muted" id="maintenanceDialogDescription">Arrête le serveur et laisse
@@ -315,7 +315,7 @@
             {% else %}🔁 {% for d in m.weekdays %}{{ weekday_labels[d] }}{% if not loop.last %} {% endif %}{% endfor %} à <b>{{ m.time_hhmm }}</b>{% endif %}{% if m.reopen_hhmm %} → <b>{{ m.reopen_hhmm }}</b>{% endif %}
             <span class="muted">· préavis {{ m.lead_seconds // 60 }} min{% if not m.reopen_hhmm %} · réouverture manuelle{% endif %}{% if m.defer_if_players %} · attend le serveur vide{% endif %}</span>
           </span>
-          <form method="post" action="/actions/scheduled-maintenance/remove" class="inline">
+          <form method="post" action="{{ base }}/actions/scheduled-maintenance/remove" class="inline">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="hidden" name="entry_id" value="{{ m.id }}">
             <button class="txtbtn warn" title="Retirer cette programmation" aria-label="Retirer">✕</button>
@@ -326,7 +326,7 @@
       {% else %}
       <p class="muted sched-empty">Aucune maintenance programmée.</p>
       {% endif %}
-      <form method="post" action="/actions/scheduled-maintenance/add" class="sched-add" id="schedMaintForm">
+      <form method="post" action="{{ base }}/actions/scheduled-maintenance/add" class="sched-add" id="schedMaintForm">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <div class="sched-kind">
           <label><input type="radio" name="kind" value="once" checked> Une date précise</label>
@@ -416,7 +416,7 @@
 
 {% if can_game %}
 <section class="card game-card">
-  <h2>Jeu <a class="txtbtn card-more" href="/game">tous les réglages →</a></h2>
+  <h2>Jeu <a class="txtbtn card-more" href="{{ base }}/game">tous les réglages →</a></h2>
   {% if game is none and (game_state in ("maintenance", "restoring", "starting") or not running) %}
   <p class="state-line">Les réglages reviennent quand le serveur est en ligne.</p>
   {% elif game is none %}
@@ -425,7 +425,7 @@
   <div class="game-grid">
     <div class="game-group">
       <span class="k">Difficulté</span>
-      <form method="post" action="/actions/game/difficulty" class="inline">
+      <form method="post" action="{{ base }}/actions/game/difficulty" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <select name="level">
           {% for lvl, label in (("peaceful", "Paisible"), ("easy", "Facile"), ("normal", "Normale"), ("hard", "Difficile")) %}
@@ -443,7 +443,7 @@
           ("mob_griefing", "Les créatures cassent le terrain", game.mob_griefing),
           ("advance_time", "Cycle jour/nuit", game.daylight_cycle),
         ) %}
-        <form method="post" action="/actions/game/gamerule" class="game-rule">
+        <form method="post" action="{{ base }}/actions/game/gamerule" class="game-rule">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="name" value="{{ name }}">
           {% if value is none %}
@@ -466,14 +466,14 @@
       <span class="k">Météo & heure</span>
       <div class="game-env">
         {% for kind, label in (("clear", "☀ Beau temps"), ("rain", "🌧 Pluie"), ("thunder", "⛈ Orage")) %}
-        <form method="post" action="/actions/game/weather">
+        <form method="post" action="{{ base }}/actions/game/weather">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="kind" value="{{ kind }}">
           <button class="small env-btn">{{ label }}</button>
         </form>
         {% endfor %}
         {% for moment, label in (("day", "🌅 Jour"), ("night", "🌙 Nuit")) %}
-        <form method="post" action="/actions/game/time">
+        <form method="post" action="{{ base }}/actions/game/time">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="moment" value="{{ moment }}">
           <button class="small env-btn">{{ label }}</button>
@@ -520,7 +520,7 @@
     {% if last_error %}<div class="ln lv-err">{{ last_error }}</div>{% else %}<pre class="term-out">{{ last_output }}</pre>{% endif %}
   </div>
   {% endif %}
-  <form method="post" action="/actions/rcon" class="term-prompt">
+  <form method="post" action="{{ base }}/actions/rcon" class="term-prompt">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <span class="pfx">mc&nbsp;›</span>
     <input name="command" id="termCmdInput" placeholder="commande RCON — / pour focus, ↑↓ historique, ★ favoris"
@@ -541,7 +541,7 @@
 <dialog class="player-dialog" id="restartDialog"
         aria-labelledby="restartDialogTitle" aria-describedby="restartDialogDescription">
   <div class="player-dialog-box">
-    <form method="post" action="/actions/schedule-restart">
+    <form method="post" action="{{ base }}/actions/schedule-restart">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <h2 id="restartDialogTitle">Redémarrer le serveur</h2>
       <p class="muted" id="restartDialogDescription">Les joueurs voient un décompte in-game avant la coupure.</p>
@@ -561,7 +561,7 @@
       </div>
     </form>
     <div class="po-sep recurring-sep"></div>
-    <form method="post" action="/actions/recurring-restart" class="recurring-form">
+    <form method="post" action="{{ base }}/actions/recurring-restart" class="recurring-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       {% if recurring_restart %}
       <p class="muted">↻ Quotidien actif : tous les jours à <b>{{ recurring_restart.time_hhmm }}</b>
@@ -610,7 +610,7 @@
 {% endif %}
 {% endblock %}
 
-{% block page_scripts %}<script src="/static/app.js?v=20260720-codes"></script>
+{% block page_scripts %}<script src="/static/app.js?v=20261230-droits"></script>
 <script>
 (function () {
   // UI-3 : signes vitaux vivants — pastille/uptime + Infrastructure toutes
@@ -620,7 +620,7 @@
   var version = document.getElementById("vitalsVersion");
   if (state || infra || version) {
     function pollVitals() {
-      fetch("/fragments/vitals", { headers: { "X-Requested-With": "fetch" } })
+      fetch("{{ base }}/fragments/vitals", { headers: { "X-Requested-With": "fetch" } })
         .then(function (res) { return res.ok ? res.text() : null; })
         .then(function (html) {
           if (!html) return;

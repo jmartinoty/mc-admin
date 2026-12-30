@@ -1,0 +1,20 @@
+{% extends "shell.html" %}
+{% from "_rights.html" import rights_editor with context %}
+{% block page %}
+<h1>Droits de {{ account_name }}</h1>
+<section class="card rights-card">
+  <form method="post" action="/actions/users/rights">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="username" value="{{ account_name }}">
+    {% if rights_reserved %}
+    <p class="muted rules-hint">Ce compte a aussi des droits réservés au
+      propriétaire, venus de son ancien rôle : l'enregistrement les retire.</p>
+    {% endif %}
+    {{ rights_editor(rights_servers, rights_models, permission_groups, rights_owner, owner_offered) }}
+    <p class="muted rules-hint">L'effet est immédiat, sans reconnexion.</p>
+    <button class="small">Enregistrer</button>
+    <a class="txtbtn" href="/users">Annuler</a>
+  </form>
+</section>
+{% endblock %}
+{% block page_scripts %}<script src="/static/rights.js?v=20261230-droits"></script>{% endblock %}

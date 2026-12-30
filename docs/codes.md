@@ -34,6 +34,18 @@ Causes probables :
 - le serveur est arrêté ou en cours de redémarrage ;
 - la communication avec le jeu est mal configurée (page **Serveurs**).
 
+### SRV-10
+
+**« Le mot de passe n'a pas pu être enregistré. »**
+
+Le mot de passe RCON d'un serveur supplémentaire n'a pas pu être écrit dans le
+dossier de données de mc-admin. L'ancien mot de passe reste en place.
+
+Causes probables :
+
+- le disque est plein ;
+- le dossier de données de mc-admin n'est pas accessible en écriture.
+
 ### SRV-90
 
 **« mc-admin n'arrive pas à joindre le serveur. »**

@@ -1,10 +1,11 @@
 """Adapter : serveurs administrés, persistés en JSON (V6.3).
 
-`/data/servers.json` liste les serveurs. Pour l'instant seule la PREMIÈRE
-entrée est réellement pilotée (les adapters sont construits au démarrage
-depuis elle) ; les entrées suivantes attendent la V7 (multi-serveur + mode
-hôte). La MIGRATION depuis le monde d'avant (tout en variables d'env) se
-fait au premier chargement. Jamais de secret ici : RCON_PASSWORD reste env.
+`/data/servers.json` liste les serveurs. La PREMIÈRE entrée est le serveur
+principal (adresses et fichiers d'origine) ; les suivantes sont pilotées sous
+`/s/<id>/`, chacune avec ses propres fichiers dans `/data/servers/<id>/` (cf.
+server_registry.py). La MIGRATION depuis le monde d'avant (tout en variables d'env) se
+fait au premier chargement. Jamais de secret ici
+(cf. server_secrets.py).
 """
 from __future__ import annotations
 

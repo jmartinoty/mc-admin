@@ -1,8 +1,34 @@
 # Changelog
 
-Les versions suivent [semver](https://semver.org/lang/fr/). La série 0.x est
-une bêta publique : l'outil est utilisé en production chez son auteur, mais
-des morceaux annoncés manquent encore (voir la roadmap dans `docs/`).
+Les versions suivent [semver](https://semver.org/lang/fr/). La série 0.x était
+la bêta publique ; la 2.0 marque l'arrivée du multi-serveur (il n'y a pas eu de
+1.0). Ce qui reste à faire est dans la roadmap, dans `docs/`.
+
+## À venir
+
+## v2.0.0 — 2026-12-30
+
+Aucune modification du Compose n'est nécessaire : la mise à jour s'applique
+depuis le bouton habituel, et rien ne change avec un seul serveur. Pour piloter
+un second serveur, ajouter son conteneur à la liste autorisée du proxy Docker et
+monter ses fichiers en lecture seule sous `SERVERS_ROOT/<identifiant>`.
+
+### Nouveautés
+
+- **Plusieurs serveurs dans la même interface.** Un serveur ajouté depuis la
+  page Serveurs se pilote sans redémarrer mc-admin, avec son propre journal,
+  son historique des joueurs et son mot de passe RCON. Rien ne change pour le
+  premier serveur. Les suivants n'ont pas encore de sauvegarde, de
+  maintenance ni de mesures de performance complètes.
+- **Des droits à cocher pour chaque compte, serveur par serveur.** Une même
+  personne peut tout gérer sur son serveur et seulement exclure un joueur sur
+  un autre. Sans accès, un serveur n'apparaît pas. À régler dès la création du
+  compte, puis à tout moment depuis la page Comptes, avec effet immédiat.
+- **Des modèles de droits.** Les anciens rôles préremplissent les cases, et il
+  est possible d'en composer d'autres. Les comptes existants gardent leurs
+  droits. Après un retour à une version antérieure, les comptes réglés avec
+  des cases ne peuvent plus se connecter.
+- **Jetons d'API limités à un serveur.**
 
 ## v0.23.1 — 2026-12-30
 

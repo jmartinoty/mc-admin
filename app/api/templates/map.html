@@ -6,13 +6,13 @@
 <section class="card map-card">
   <div class="map-toolbar">
     <p class="muted">Carte du monde en direct.</p>
-    <a class="btn" href="/map/embed/" target="_blank" rel="noopener">Ouvrir dans un onglet</a>
+    <a class="btn" href="{{ base }}/map/embed/" target="_blank" rel="noopener">Ouvrir dans un onglet</a>
   </div>
-  <iframe class="map-frame" src="/map/embed/" title="Carte du monde" loading="lazy"></iframe>
+  <iframe class="map-frame" src="{{ base }}/map/embed/" title="Carte du monde" loading="lazy"></iframe>
   {% if can_servers %}
   <details class="map-config">
     <summary class="muted">Modifier ou désactiver</summary>
-    <form method="post" action="/actions/map" class="inline addr-form">
+    <form method="post" action="{{ base }}/actions/map" class="inline addr-form">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="server_id" value="{{ map_server_id }}">
       <label>Adresse de la carte
@@ -20,7 +20,7 @@
       </label>
       <button class="small">Enregistrer</button>
     </form>
-    <form method="post" action="/actions/map" class="inline js-confirm-form"
+    <form method="post" action="{{ base }}/actions/map" class="inline js-confirm-form"
           data-confirm="Désactiver la carte ? L'entrée « Carte » disparaîtra pour tous les comptes.">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input type="hidden" name="server_id" value="{{ map_server_id }}">
@@ -45,13 +45,13 @@
     <span class="pill neutral pill-sm">aucun mod de carte détecté parmi les mods installés</span>
     {% endif %}
   </p>
-  <form method="post" action="/actions/map" class="inline addr-form">
+  <form method="post" action="{{ base }}/actions/map" class="inline addr-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="server_id" value="{{ map_server_id }}">
     <label>Adresse de la carte <span class="info-tip" tabindex="0" aria-label="L'adresse où le mod publie sa carte. BlueMap utilise le port 8100 par défaut.">?<span class="tip-body">L'adresse où le mod publie sa carte. BlueMap utilise le port 8100 par défaut.</span></span>
       <input name="map_url" value="{{ map_draft }}" placeholder="{{ map_suggested }}" autocomplete="off">
     </label>
-    <button type="submit" class="small" formaction="/actions/map/test">Tester</button>
+    <button type="submit" class="small" formaction="{{ base }}/actions/map/test">Tester</button>
     <button type="submit" class="small">Activer la carte</button>
   </form>
 </section>

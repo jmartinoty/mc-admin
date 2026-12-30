@@ -11,10 +11,11 @@ from dataclasses import dataclass
 
 import yaml
 
+from domain.model import User
 from domain.rbac import build_roles, build_users
 
 # Version affichée dans l'UI et attendue par le tag git de release (vX.Y.Z).
-APP_VERSION = "0.23.1"
+APP_VERSION = "2.0.0"
 # Dépôt public — source des releases pour le bouton MAJ.
 APP_REPO = "jmartinoty/mc-admin"
 
@@ -37,6 +38,7 @@ class Settings:
     player_history_db: str = "/data/players.db"
     backup_archives_dir: str = "/backups"
     bans_file: str = "/banned-players.json"
+    custom_roles_file: str = "/data/custom_roles.json"  # rôles composés dans l'app
     users_file: str = "/data/users.json"   # comptes créés depuis l'app (V6.2)
     archive_checks_file: str = "/data/archive_checks.json"  # verdicts d'intégrité des archives
     backup_profiles_file: str = "/data/backup_profiles.json"
@@ -97,6 +99,9 @@ class Settings:
     storage_history_file: str = "/data/storage_history.json"  # occupation quotidienne des sauvegardes
     storage_history_poll_seconds: float = 3600.0
     alert_thresholds_file: str = "/data/alert_thresholds.json"  # seuils PerfWatcher réglables (UI)
+    # Dossier parent des fichiers de jeu des serveurs SUPPLÉMENTAIRES (lecture
+    # seule) : <racine>/<id>/logs, ops.json… Vide = ces lectures sont absentes.
+    servers_root: str = ""
     chat_retention_days: int = 0  # purge du chat archivé, en jours (0 = jamais)
 
     @classmethod
@@ -143,6 +148,7 @@ class Settings:
             backup_archives_dir=env.get("BACKUP_ARCHIVES_DIR", "/backups"),
             bans_file=env.get("BANS_FILE", "/banned-players.json"),
             users_file=env.get("USERS_FILE", "/data/users.json"),
+            custom_roles_file=env.get("CUSTOM_ROLES_FILE", "/data/custom_roles.json"),
             archive_checks_file=env.get("ARCHIVE_CHECKS_FILE", "/data/archive_checks.json"),
             backup_profiles_file=env.get("BACKUP_PROFILES_FILE", "/data/backup_profiles.json"),
             profile_backup_container=env.get("MC_PROFILE_BACKUP_CONTAINER", ""),
@@ -198,6 +204,7 @@ class Settings:
             storage_history_file=env.get("STORAGE_HISTORY_FILE", "/data/storage_history.json"),
             storage_history_poll_seconds=float(env.get("STORAGE_HISTORY_POLL_SECONDS", "3600")),
             alert_thresholds_file=env.get("ALERT_THRESHOLDS_FILE", "/data/alert_thresholds.json"),
+            servers_root=env.get("SERVERS_ROOT", ""),
         )
 
 
@@ -209,7 +216,7 @@ def _read_rbac_yaml(path: str) -> dict:
         return {}
 
 
-def load_rbac(path: str, users_file: str = ""):
+def load_rbac(path: str, users_file: str = "", custom_roles_file: str = ""):
     """Charge la config RBAC. Renvoie (users, roles).
 
     V6.5 — un seul cerveau par donnée : roles.yml ne définit que les RÔLES
@@ -219,16 +226,34 @@ def load_rbac(path: str, users_file: str = ""):
     `users:` du YAML n'est plus lue ici — elle est importée une fois par
     migrate_yaml_users, puis ignorée. Zéro compte connu = mode « premier
     lancement » (l'UI propose de créer le compte administrateur)."""
-    from domain.rbac import DEFAULT_ROLES_SPEC
+    from domain.rbac import (
+        DEFAULT_ROLES_SPEC,
+        NO_ACCESS,
+        NO_ACCESS_ROLE,
+        SERVER_OWNER,
+        build_custom_role,
+        decode_rights,
+    )
     data = _read_rbac_yaml(path)
     roles = build_roles(data.get("roles") or DEFAULT_ROLES_SPEC)
+    if custom_roles_file:
+        from adapters.custom_roles import JsonCustomRoles
+        for name, permissions in JsonCustomRoles(custom_roles_file).all().items():
+            # Un rôle livré ou défini dans roles.yml n'est jamais remplacé.
+            if name not in (*roles, NO_ACCESS, SERVER_OWNER):
+                roles[name] = build_custom_role(name, permissions)
     users = {}
     if users_file:
         from adapters.users_store import JsonUsers
         for username, role_name in JsonUsers(users_file).all().items():
             if role_name == "friend" and role_name not in roles and "viewer" in roles:
                 role_name = "viewer"  # compat : l'ancien rôle par défaut a été renommé
-            if role_name in roles:
+            rights = decode_rights(role_name)
+            if rights is not None:
+                users[username] = User(username=username, role=rights)
+            elif role_name == NO_ACCESS:
+                users[username] = User(username=username, role=NO_ACCESS_ROLE)
+            elif role_name in roles:
                 users[username] = build_users({username: {"role": role_name}}, roles)[username]
     return users, roles
 
@@ -695,4 +720,147 @@ def build_service(settings: Settings):
         app_update_snooze=__import__("adapters.app_update", fromlist=["JsonAppUpdateSnooze"]).JsonAppUpdateSnooze(settings.app_update_snooze_file),
         app_updater=__import__("adapters.app_update", fromlist=["DockerAppUpdater"]).DockerAppUpdater(settings.app_updater_container),
         self_image=__import__("adapters.app_update", fromlist=["DockerSelfImage"]).DockerSelfImage(),
+    )
+
+
+# --- serveurs supplémentaires (multi-serveurs, lot 1) ---
+
+def server_state_dir(settings: Settings, server_id: str) -> str:
+    """État propre à un serveur supplémentaire, à côté de servers.json."""
+    return os.path.join(os.path.dirname(settings.servers_file) or ".", "servers", server_id)
+
+
+def build_rcon_secret(settings: Settings, server_id: str):
+    from adapters.server_secrets import FileRconSecret
+
+    return FileRconSecret(server_state_dir(settings, server_id))
+
+
+def extra_server_settings(settings: Settings, entry) -> Settings:
+    """Réglages d'un serveur supplémentaire.
+
+    Construits à partir de RIEN, pas en copiant ceux du serveur principal :
+    un réglage ajouté plus tard et oublié ici vaut alors son défaut ou lève,
+    au lieu de faire écrire deux serveurs dans le même fichier. Les outils
+    one-shot (sauvegarde, restauration, portier, niveaux OP, mise à jour) sont
+    montés sur le serveur principal : ils restent absents."""
+    state = server_state_dir(settings, entry.id)
+    files = os.path.join(settings.servers_root, entry.id) if settings.servers_root else (
+        os.path.join(state, "absent"))  # n'existe pas : lectures vides
+    data = {name: os.path.join(state, default) for name, default in (
+        ("audit_log", "audit.jsonl"),
+        ("player_history_db", "players.db"),
+        ("temp_bans_file", "pending_unbans.json"),
+        ("recurring_restart_file", "recurring_restart.json"),
+        ("scheduled_maintenance_file", "scheduled_maintenance.json"),
+        ("maintenance_session_file", "maintenance_session.json"),
+        ("pending_op_levels_file", "pending_op_levels.json"),
+        ("alert_thresholds_file", "alert_thresholds.json"),
+        ("storage_history_file", "storage_history.json"),
+        ("archive_checks_file", "archive_checks.json"),
+        ("backup_profiles_file", "backup_profiles.json"),
+        ("profile_backup_env_file", "backup-profile.env"),
+        ("backup_schedule_file", "backup_schedule.json"),
+        ("restore_target_file", "restore-target"),
+        ("doorman_config_file", "doorman.json"),
+        ("mod_checks_file", "mod_checks.json"),
+        ("incidents_file", "incidents.json"),
+        ("player_aliases_file", "legacy-player-names.json"),
+        ("backup_archives_dir", "backups"),
+    )}
+    world = os.path.join(files, entry.world_dir)
+    return Settings(
+        rcon_host=entry.rcon_host,
+        rcon_port=entry.rcon_port,
+        rcon_password="",  # cf. build_rcon_secret : jamais celui du principal
+        session_secret="",
+        minecraft_container=entry.container,
+        mc_log_file=entry.log_file or os.path.join(files, "logs", "latest.log"),
+        rbac_config=settings.rbac_config,
+        cookie_secure=settings.cookie_secure,
+        prometheus_url=settings.prometheus_url,
+        metrics_config="",
+        mc_updater_container="",
+        ops_file=os.path.join(files, "ops.json"),
+        bans_file=os.path.join(files, "banned-players.json"),
+        usercache_file=os.path.join(files, "usercache.json"),
+        stats_dir=os.path.join(world, "players", "stats"),
+        mods_dir=os.path.join(files, "mods"),
+        world_dir=entry.world_dir,
+        servers_file=settings.servers_file,
+        notification_config_file=settings.notification_config_file,
+        log_exclude=settings.log_exclude,
+        chat_retention_days=settings.chat_retention_days,
+        temp_ban_poll_seconds=settings.temp_ban_poll_seconds,
+        restart_poll_seconds=settings.restart_poll_seconds,
+        app_updater_container="",
+        **data,
+    )
+
+
+def build_extra_service(settings: Settings, entry):
+    """AdminService d'un serveur supplémentaire. `settings` = l'application."""
+    from adapters.alert_thresholds import JsonAlertThresholds
+    from adapters.audit_file import FileAuditLog
+    from adapters.backup_archives import FileBackupArchives
+    from adapters.bans_file import FileBans
+    from adapters.clock import SystemClock
+    from adapters.docker_proxy import DockerProxyContainer
+    from adapters.doorman import NotConfiguredDoorman
+    from adapters.log_file import DEFAULT_EXCLUDE, FileLog
+    from adapters.maintenance_state import InMemoryPendingMaintenance
+    from adapters.map_fetch import MapProbe
+    from adapters.mods import FileMods
+    from adapters.notifications import PrefixedNotifier
+    from adapters.ops_file import OpsFile
+    from adapters.pending_op_levels import JsonPendingOpLevels
+    from adapters.pending_restore import InMemoryPendingRestore
+    from adapters.player_stats import FilePlayerStats
+    from adapters.prometheus import PrometheusMetrics
+    from adapters.rcon import RconGame
+    from adapters.recurring_restart import JsonRecurringRestart
+    from adapters.restore import NotConfiguredRestore
+    from adapters.scheduled_maintenance import JsonScheduledMaintenance
+    from adapters.servers_store import JsonServers
+    from adapters.updater import NotConfiguredUpdater
+    from domain.services import AdminService
+
+    own = extra_server_settings(settings, entry)
+    os.makedirs(server_state_dir(settings, entry.id), mode=0o700, exist_ok=True)
+    # Seules les métriques qui nomment leur conteneur : les autres (TPS, MSPT)
+    # sont celles du serveur principal.
+    metrics = [{**spec, "query": spec["query"].replace("{container}", entry.container)}
+               for spec in DEFAULT_METRICS if "{container}" in spec["query"]]
+    return AdminService(
+        game=RconGame(own.rcon_host, own.rcon_port, build_rcon_secret(settings, entry.id).get),
+        container=DockerProxyContainer(own.minecraft_container),
+        logs=FileLog(own.mc_log_file, exclude=(
+            own.log_exclude if own.log_exclude is not None else DEFAULT_EXCLUDE) or None),
+        audit=FileAuditLog(own.audit_log),
+        clock=SystemClock(),
+        container_name=own.minecraft_container,
+        metrics=PrometheusMetrics(own.prometheus_url, metrics, game_metrics=False),
+        updater=NotConfiguredUpdater(),
+        ops=OpsFile(own.ops_file),
+        notifications=PrefixedNotifier(build_notifications(settings), entry.name),
+        player_history=build_player_history(own),
+        backup_archives=FileBackupArchives(own.backup_archives_dir),
+        bans=FileBans(own.bans_file),
+        temp_bans=build_temp_bans(own),
+        restart_schedule=build_restart_schedule(),
+        pending_op_levels=JsonPendingOpLevels(own.pending_op_levels_file),
+        restore=NotConfiguredRestore(),
+        doorman=NotConfiguredDoorman(),
+        pending_maintenance=InMemoryPendingMaintenance(),
+        recurring_restart=JsonRecurringRestart(own.recurring_restart_file),
+        scheduled_maintenance=JsonScheduledMaintenance(own.scheduled_maintenance_file),
+        pending_restore=InMemoryPendingRestore(),
+        player_stats=FilePlayerStats(own.stats_dir, own.usercache_file, own.player_aliases_file),
+        game_events=build_game_events(own),
+        alert_thresholds=JsonAlertThresholds(own.alert_thresholds_file),
+        world_dir=own.world_dir,
+        mods=FileMods(own.mods_dir),
+        servers=JsonServers(settings.servers_file),
+        server_id=entry.id,
+        map_probe=MapProbe(),
     )

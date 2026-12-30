@@ -70,8 +70,8 @@
                      onerror="this.remove()">
                 <span aria-hidden="true">{{ p.player[0]|upper }}</span>
               </span>
-              <a class="pname-link" href="/players/{{ p.player }}"
-                 data-player-panel-url="/players/{{ p.player }}/panel"
+              <a class="pname-link" href="{{ base }}/players/{{ p.player }}"
+                 data-player-panel-url="{{ base }}/players/{{ p.player }}/panel"
                  data-player-name="{{ p.player }}"><strong>{{ p.player }}</strong></a>
               <span class="chips">
                 {% if op_entry %}<span class="chip op">OP {{ op_entry.level }}</span>{% endif %}
@@ -112,7 +112,7 @@
           <td>
             <div class="rowacts">
               {% if can_kick and p.online %}
-              <form method="post" action="/actions/kick" class="scope-all scope-online js-player-dialog"
+              <form method="post" action="{{ base }}/actions/kick" class="scope-all scope-online js-player-dialog"
                     data-dialog="kick" data-player="{{ p.player }}" data-title="Kick {{ p.player }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
@@ -125,7 +125,7 @@
               {% endif %}
 
               {% if can_op and ops_by_name is not none %}
-              <form method="post" action="/actions/op/add" class="ract-group scope-op">
+              <form method="post" action="{{ base }}/actions/op/add" class="ract-group scope-op">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
                 <input type="hidden" name="player" value="{{ p.player }}">
@@ -141,7 +141,7 @@
                 </button>
               </form>
               {% if op_entry %}
-              <form method="post" action="/actions/op/remove" class="scope-op js-player-dialog"
+              <form method="post" action="{{ base }}/actions/op/remove" class="scope-op js-player-dialog"
                     data-dialog="confirm" data-player="{{ p.player }}" data-title="Retirer OP à {{ p.player }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
@@ -155,7 +155,7 @@
               {% endif %}
 
               {% if can_whitelist and whitelist_names is not none and is_whitelisted %}
-              <form method="post" action="/actions/whitelist/remove" class="scope-wl js-player-dialog"
+              <form method="post" action="{{ base }}/actions/whitelist/remove" class="scope-wl js-player-dialog"
                     data-dialog="confirm" data-player="{{ p.player }}" data-title="Retirer {{ p.player }} de la whitelist">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
@@ -169,7 +169,7 @@
 
               {% if can_bans and banned_players is not none %}
               {% if is_banned %}
-              <form method="post" action="/actions/pardon" class="scope-ban js-player-dialog"
+              <form method="post" action="{{ base }}/actions/pardon" class="scope-ban js-player-dialog"
                     data-dialog="confirm" data-player="{{ p.player }}" data-title="Lever le bannissement de {{ p.player }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
@@ -180,7 +180,7 @@
                 </button>
               </form>
               {% else %}
-              <form method="post" action="/actions/ban" class="scope-all scope-online scope-ban js-player-dialog"
+              <form method="post" action="{{ base }}/actions/ban" class="scope-all scope-online scope-ban js-player-dialog"
                     data-dialog="ban" data-player="{{ p.player }}" data-title="Bannir {{ p.player }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="redirect_to" value="/players">
@@ -217,7 +217,7 @@
     </table>
   </div>
   {% if can_whitelist %}
-  <form method="post" action="/actions/whitelist/add" class="inline addform wl-addform" hidden>
+  <form method="post" action="{{ base }}/actions/whitelist/add" class="inline addform wl-addform" hidden>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="redirect_to" value="/players">
     <input name="player" list="knownNotWhitelisted" placeholder="Pseudo à whitelister" required
@@ -233,7 +233,7 @@
   </form>
   {% endif %}
   {% if can_bans %}
-  <form method="post" action="/actions/ban" class="inline addform ban-addform js-player-dialog" data-dialog="ban" data-title="Bannir préventivement" hidden>
+  <form method="post" action="{{ base }}/actions/ban" class="inline addform ban-addform js-player-dialog" data-dialog="ban" data-title="Bannir préventivement" hidden>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="redirect_to" value="/players">
     <input type="hidden" name="reason" value="">
@@ -251,7 +251,7 @@
   </form>
   {% endif %}
   {% if can_op and ops_by_name is not none %}
-  <form method="post" action="/actions/op/add" class="inline addform op-addform js-player-dialog" data-dialog="confirm" data-title="Ajouter un opérateur" hidden>
+  <form method="post" action="{{ base }}/actions/op/add" class="inline addform op-addform js-player-dialog" data-dialog="confirm" data-title="Ajouter un opérateur" hidden>
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <input type="hidden" name="redirect_to" value="/players">
     <input name="player" list="knownNotOp" placeholder="Pseudo à passer OP" required
@@ -286,8 +286,8 @@
       <tbody>
         {% for killer, victim, count in pvp_pairs %}
         <tr>
-          <td><a href="/players/{{ killer }}">{{ killer }}</a></td>
-          <td><a href="/players/{{ victim }}">{{ victim }}</a></td>
+          <td><a href="{{ base }}/players/{{ killer }}">{{ killer }}</a></td>
+          <td><a href="{{ base }}/players/{{ victim }}">{{ victim }}</a></td>
           <td class="tnum">{{ count }}</td>
         </tr>
         {% endfor %}

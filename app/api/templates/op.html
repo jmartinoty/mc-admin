@@ -30,7 +30,7 @@
           niveau {{ pending_op.level }} {{ "en cours" if pending_op.applying else "en attente" }}
         </span>
         {% endif %}
-        <form method="post" action="/actions/op/add" class="js-confirm-form inline" data-confirm="Enregistrer ce niveau pour le prochain redémarrage de {{ entry.name }} ?">
+        <form method="post" action="{{ base }}/actions/op/add" class="js-confirm-form inline" data-confirm="Enregistrer ce niveau pour le prochain redémarrage de {{ entry.name }} ?">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="player" value="{{ entry.name }}">
           <select name="level">
@@ -40,7 +40,7 @@
           </select>
           <button class="link">changer</button>
         </form>
-        <form method="post" action="/actions/op/remove" class="js-confirm-form" data-confirm="Retirer les droits opérateur à {{ entry.name }} ?">
+        <form method="post" action="{{ base }}/actions/op/remove" class="js-confirm-form" data-confirm="Retirer les droits opérateur à {{ entry.name }} ?">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="player" value="{{ entry.name }}">
           <button class="link">retirer</button>
@@ -51,7 +51,7 @@
     {% else %}
     <p class="muted">Aucun opérateur.</p>
     {% endif %}
-    <form method="post" action="/actions/op/add" class="js-confirm-form inline addform" data-confirm="Accorder les droits opérateur à ce joueur ? Il pourra utiliser toutes les commandes in-game.">
+    <form method="post" action="{{ base }}/actions/op/add" class="js-confirm-form inline addform" data-confirm="Accorder les droits opérateur à ce joueur ? Il pourra utiliser toutes les commandes in-game.">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input name="player" placeholder="Pseudo Minecraft" required
              pattern="[A-Za-z0-9_]{3,16}" title="3 à 16 caractères : lettres, chiffres, _">

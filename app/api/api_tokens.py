@@ -29,6 +29,7 @@ class ApiTokenInfo:
     label: str
     role: str
     created_at: float
+    server: str = ""  # serveur supplémentaire visé ; vide = le principal
 
 
 def _hash_token(raw: str) -> str:
@@ -45,7 +46,7 @@ class ApiTokenStore:
             self._path, expected_type=dict, default_factory=dict, strict=strict
         )
 
-    def create(self, label: str, role: str) -> tuple[str, str]:
+    def create(self, label: str, role: str, server: str = "") -> tuple[str, str]:
         """Crée un jeton pour `role`. Renvoie (token_id, jeton en clair).
         Le jeton n'est jamais reconstituable ensuite."""
         raw = secrets.token_urlsafe(32)
@@ -56,6 +57,7 @@ class ApiTokenStore:
             data[token_id] = {
                 "label": clean_label,
                 "role": role,
+                "server": server,
                 "token_hash": _hash_token(raw),
                 "created_at": time.time(),
             }
@@ -78,6 +80,7 @@ class ApiTokenStore:
                     label=str(entry.get("label") or "sans nom"),
                     role=str(entry.get("role") or ""),
                     created_at=float(entry.get("created_at") or 0.0),
+                    server=str(entry.get("server") or ""),
                 )
         return None
 
@@ -88,6 +91,7 @@ class ApiTokenStore:
                 label=str(entry.get("label") or "sans nom"),
                 role=str(entry.get("role") or ""),
                 created_at=float(entry.get("created_at") or 0.0),
+                server=str(entry.get("server") or ""),
             )
             for token_id, entry in self._read().items()
             if isinstance(entry, dict)

@@ -131,6 +131,18 @@ class StoreBackedNotifier:
             CompositeNotifier([notifier]).notify(title, message, level)
 
 
+class PrefixedNotifier:
+    """Nomme le serveur dans le titre : avec plusieurs serveurs, « Paul a
+    rejoint » ne dit pas où."""
+
+    def __init__(self, notifier, server_name: str) -> None:
+        self._notifier = notifier
+        self._server_name = server_name
+
+    def notify(self, title: str, message: str, level: str = "info", event: str = "") -> None:
+        self._notifier.notify(f"[{self._server_name}] {title}", message, level, event=event)
+
+
 def telegram_detect_chats(bot_token: str, timeout: float = 6.0) -> list[dict]:
     """Chats vus par le bot (getUpdates) — l'assistant s'en sert pour
     préremplir le chat ID (piège n° 1 de Telegram, vécu le 17/07/2026).

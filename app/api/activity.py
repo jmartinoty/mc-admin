@@ -5,6 +5,7 @@ aucun progrès : il assemble seulement les états déjà exposés par AdminServi
 """
 from __future__ import annotations
 
+from api.server_scope import prefix_url, server_prefix, service_of
 from domain.errors import DomainError
 from domain.model import Permission
 
@@ -26,12 +27,21 @@ def _idle_payload() -> dict[str, object]:
 
 
 def activity_payload(request, user) -> dict[str, object]:
+    """Activité à afficher, avec des liens vers le serveur concerné."""
+    payload = _payload(request, user)
+    for key in ("detail_url", "action_url"):
+        if payload.get(key):
+            payload[key] = prefix_url(server_prefix(request), payload[key])
+    return payload
+
+
+def _payload(request, user) -> dict[str, object]:
     """Retourne l'activité la plus importante que ``user`` peut consulter.
 
     Priorité : restauration active, sauvegarde active, redémarrage programmé,
     résultat de restauration, résultat de sauvegarde, repos.
     """
-    service = request.app.state.service
+    service = service_of(request)
     can_backups = user.can(Permission.BACKUP_TRIGGER)
     can_restore = user.can(Permission.BACKUP_RESTORE)
     can_restart = user.can(Permission.RESTART)

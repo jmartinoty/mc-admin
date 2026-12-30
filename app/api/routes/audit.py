@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from api.routes.common import _current, _nav_context, templates
+from api.server_scope import service_of
 from domain.errors import PermissionDenied
 
 router = APIRouter()
@@ -269,6 +270,9 @@ _PHASE_LABELS = {
     "account_created": "Compte créé",
     "password_reset": "Mot de passe réinitialisé",
     "role_changed": "Rôle modifié",
+    "rights_changed": "Droits modifiés",
+    "role_saved": "Modèle de droits enregistré",
+    "role_deleted": "Modèle de droits supprimé",
     "account_deleted": "Compte supprimé",
     "twofa_reset": "Double authentification réinitialisée",
 }
@@ -284,6 +288,9 @@ _DETAIL_LABELS = {
     "account": "Compte",
     "username": "Compte",
     "role": "Rôle",
+    "rights": "Droits",
+    "name": "Nom",
+    "permissions": "Droits",
     "credentials_removed": "Anciens identifiants supprimés",
     "sessions_revoked": "Appareils déconnectés",
     "count": "Niveaux à appliquer",
@@ -360,7 +367,7 @@ def audit_page(request: Request):
         f_family = ""
     filtered = bool(f_user or f_action or f_outcome or f_q or f_period or f_family)
     try:
-        entries = request.app.state.service.audit_trail(user, limit=_WINDOW)
+        entries = service_of(request).audit_trail(user, limit=_WINDOW)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     ctx = _nav_context(request, user, "audit")
@@ -384,7 +391,7 @@ def audit_page(request: Request):
         # l'historique Nitroserv, 300 ne couvrait plus que l'époque récente.
         # Comptés APRÈS filtrage : la pastille annonce ce qu'on verra.
         family_counts["ingame"] = sum(
-            1 for ev in request.app.state.service.ingame_events(user, limit=_WINDOW)
+            1 for ev in service_of(request).ingame_events(user, limit=_WINDOW)
             if ev[2] in shown_kinds
         )
         family_counts["all"] += family_counts["ingame"]
@@ -410,7 +417,7 @@ def audit_page(request: Request):
     game_events = []
     if not (f_user or f_action or f_outcome) and f_family in ("", "ingame"):
         since = datetime.now(timezone.utc) - _PERIODS[f_period] if f_period else None
-        game_events = request.app.state.service.ingame_events(
+        game_events = service_of(request).ingame_events(
             user, limit=_WINDOW, since=since
         )
         game_events = [ev for ev in game_events if ev[2] in shown_kinds]

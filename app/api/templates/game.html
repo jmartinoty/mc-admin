@@ -10,7 +10,7 @@
   <div class="game-grid">
     <div class="game-group">
       <span class="k">Difficulté</span>
-      <form method="post" action="/actions/game/difficulty" class="inline">
+      <form method="post" action="{{ base }}/actions/game/difficulty" class="inline">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <select name="level" aria-label="Difficulté du serveur">
           {% for lvl, label in (("peaceful", "Paisible"), ("easy", "Facile"), ("normal", "Normale"), ("hard", "Difficile")) %}
@@ -24,14 +24,14 @@
       <span class="k">Météo & heure</span>
       <div class="game-env">
         {% for kind, label in (("clear", "☀ Beau temps"), ("rain", "🌧 Pluie"), ("thunder", "⛈ Orage")) %}
-        <form method="post" action="/actions/game/weather">
+        <form method="post" action="{{ base }}/actions/game/weather">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="kind" value="{{ kind }}">
           <button class="small env-btn">{{ label }}</button>
         </form>
         {% endfor %}
         {% for moment, label in (("day", "🌅 Jour"), ("night", "🌙 Nuit")) %}
-        <form method="post" action="/actions/game/time">
+        <form method="post" action="{{ base }}/actions/game/time">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="moment" value="{{ moment }}">
           <button class="small env-btn">{{ label }}</button>
@@ -63,7 +63,7 @@
           </td>
           {% if value in ("true", "false") %}
           <td>
-            <form method="post" action="/actions/game/gamerule">
+            <form method="post" action="{{ base }}/actions/game/gamerule">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="redirect_to" value="/game">
               <input type="hidden" name="name" value="{{ name }}">
@@ -77,7 +77,7 @@
           </td>
           {% else %}
           <td>
-            <form method="post" action="/actions/game/gamerule" class="inline">
+            <form method="post" action="{{ base }}/actions/game/gamerule" class="inline">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
               <input type="hidden" name="redirect_to" value="/game">
               <input type="hidden" name="name" value="{{ name }}">

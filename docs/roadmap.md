@@ -58,7 +58,8 @@ n'est développée qu'après validation explicite de Jeremy.
    cycle complet clic → recréation sous ses pieds → healthz revenu →
    audit ; le banc a attrapé un vrai bug (port de sauvegarde absent =
    refus non audité), corrigé + test de non-régression.
-4. **V7 = 2.0** : V7.1 multi-serveur, V7.2 mode hôte sans Docker
+4. **V7 = 2.0** : V7.1 multi-serveur (lots 1 et 2, pilotage et droits
+   par serveur : faits sur branche, à publier ensemble), V7.2 mode hôte sans Docker
    (le découpage V7.0 est remonté en 2bis).
 
 ## Backlog fiabilité (ordre recommandé)

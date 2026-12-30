@@ -20,7 +20,7 @@
     // « ok » immédiat serait celui de l'ancien conteneur encore vivant.
     fetch("/healthz", { cache: "no-store" })
       .then(function (res) {
-        if (res.ok && Date.now() - started > 8000) { window.location = "/"; return; }
+        if (res.ok && Date.now() - started > 8000) { window.location = "{{ base }}/"; return; }
         schedule();
       })
       .catch(schedule);

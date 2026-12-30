@@ -10,7 +10,7 @@
     <ul class="players">
       {% for name in whitelist %}
       <li>{{ name }}
-        <form method="post" action="/actions/whitelist/remove" class="js-confirm-form" data-confirm="Retirer {{ name }} de la whitelist ?">
+        <form method="post" action="{{ base }}/actions/whitelist/remove" class="js-confirm-form" data-confirm="Retirer {{ name }} de la whitelist ?">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="player" value="{{ name }}">
           <button class="link">retirer</button>
@@ -21,7 +21,7 @@
     {% else %}
     <p class="muted">Aucun joueur whitelisté.</p>
     {% endif %}
-    <form method="post" action="/actions/whitelist/add" class="inline addform">
+    <form method="post" action="{{ base }}/actions/whitelist/add" class="inline addform">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input name="player" placeholder="Pseudo Minecraft" required
              pattern="[A-Za-z0-9_]{3,16}" title="3 à 16 caractères : lettres, chiffres, _">

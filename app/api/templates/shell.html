@@ -6,35 +6,45 @@
       <svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="12" fill="#12141a"/><path fill="#2f8f46" d="M10 12h44v14H10z"/><path fill="#7a4f2a" d="M10 26h44v28H10z"/><path fill="#4fb96a" d="M10 12h10v7h8v-7h12v8h7v-8h7v14H10z"/><path fill="#5f3c20" d="M18 34h8v8h-8zm20 0h8v8h-8zm-10 10h8v8h-8z"/><path fill="#e6e8ee" d="M17 24l8 8-8 8-4-4 4-4-4-4zm12 13h18v6H29z"/></svg>
       <span>mc<span class="sep">-</span>admin</span>
     </div>
+    {% if server_choices %}<span class="server-current">{{ server_name }}</span>{% endif %}
     <button type="button" class="nav-burger" id="navBurger"
             aria-expanded="false" aria-label="Ouvrir le menu">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-    <a class="navitem {{ 'active' if active == 'status' }}" href="/"{% if active == 'status' %} aria-current="page"{% endif %}>
+    {% if server_choices %}
+    <div class="server-switch" role="group" aria-label="Serveur affiché">
+      {% for choice in server_choices %}
+      <a class="server-choice{{ ' current' if choice.current }}" href="{{ choice.url }}"{% if choice.current %} aria-current="true"{% endif %}>{{ choice.name }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+    <a class="navitem {{ 'active' if active == 'status' }}" href="{{ base }}/"{% if active == 'status' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Tableau de bord</a>
     <div class="nav-group-label">Jouer</div>
     {% if map_url or can_servers %}
-    <a class="navitem {{ 'active' if active == 'map' }}" href="/map"{% if active == 'map' %} aria-current="page"{% endif %}>
+    <a class="navitem {{ 'active' if active == 'map' }}" href="{{ base }}/map"{% if active == 'map' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 4l6 2 6-2v14l-6 2-6-2-6 2V6l6-2z"/><path d="M9 4v14M15 6v14"/></svg>Carte</a>
     {% endif %}
     {% if can_players %}
-    <a class="navitem {{ 'active' if active == 'players' }}" href="/players"{% if active == 'players' %} aria-current="page"{% endif %}>
+    <a class="navitem {{ 'active' if active == 'players' }}" href="{{ base }}/players"{% if active == 'players' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 016-6h4a6 6 0 016 6v1"/></svg>Joueurs</a>
     {% endif %}
-    <a class="navitem {{ 'active' if active == 'mods' }}" href="/mods"{% if active == 'mods' %} aria-current="page"{% endif %}>
+    <a class="navitem {{ 'active' if active == 'mods' }}" href="{{ base }}/mods"{% if active == 'mods' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4.5v9L12 20l-8-4.5v-9L12 2z"/><path d="M12 11L4 6.5M12 11l8-4.5M12 11v9"/></svg>Mods</a>
     {% if can_game %}
-    <a class="navitem {{ 'active' if active == 'game' }}" href="/game"{% if active == 'game' %} aria-current="page"{% endif %}>
+    <a class="navitem {{ 'active' if active == 'game' }}" href="{{ base }}/game"{% if active == 'game' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 21v-7m0-4V3m8 18v-9m0-4V3m8 18v-5m0-4V3M1 14h6m2-6h6m2 8h6"/></svg>Jeu</a>
     {% endif %}
     <div class="nav-group-label">Protéger</div>
+    {% if can_watch %}
     <a class="navitem {{ 'active' if active == 'watch' }}" href="/watch"{% if active == 'watch' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 4a8.5 8.5 0 018.5 8.5c0 1.8-.5 3.4-1.5 4.8L12 12V4z"/><circle cx="12" cy="12.5" r="8.5"/></svg>Surveillance</a>
-    <a class="navitem {{ 'active' if active == 'performance' }}" href="/performance"{% if active == 'performance' %} aria-current="page"{% endif %}>
+    {% endif %}
+    <a class="navitem {{ 'active' if active == 'performance' }}" href="{{ base }}/performance"{% if active == 'performance' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l5-6 4 3 5-8 4 5"/><path d="M3 21h18"/></svg>Performances</a>
-    {% if can_backups %}<a class="navitem {{ 'active' if active == 'backups' }}" href="/backups"{% if active == 'backups' %} aria-current="page"{% endif %}>
+    {% if can_backups %}<a class="navitem {{ 'active' if active == 'backups' }}" href="{{ base }}/backups"{% if active == 'backups' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v13m0 0l4-4m-4 4l-4-4"/><path d="M4 17v3a1 1 0 001 1h14a1 1 0 001-1v-3"/></svg>Sauvegardes</a>{% endif %}
-    {% if can_audit %}<a class="navitem {{ 'active' if active == 'audit' }}" href="/audit"{% if active == 'audit' %} aria-current="page"{% endif %}>
+    {% if can_audit %}<a class="navitem {{ 'active' if active == 'audit' }}" href="{{ base }}/audit"{% if active == 'audit' %} aria-current="page"{% endif %}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 5h16M4 12h16M4 19h10"/></svg>Journal</a>{% endif %}
     {% if can_servers %}
     <a class="navitem {{ 'active' if active == 'notifications' }}" href="/notifications"{% if active == 'notifications' %} aria-current="page"{% endif %}>

@@ -15,6 +15,11 @@ fix, même hors release.
   fermée de noms ; l'app désigne désormais les conteneurs par leur nom.
   ⚠️ Demande une modification du Compose, APRÈS la mise à jour de l'image.
 
+- **La sauvegarde de `/data` aurait oublié les bases des serveurs
+  supplémentaires, sans le dire** — trouvé avant toute mise en service. Le
+  motif d'exclusion `./*.db` de tar traverse les sous-dossiers. Fix : toutes
+  les bases, sous-dossiers compris, sont copiées par `sqlite3 .backup`.
+
 Les suivants viennent aussi de la revue du 30/12, chacun reproduit par un test.
 
 - **La réouverture automatique était oubliée à la moindre coupure du proxy

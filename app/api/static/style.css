@@ -131,6 +131,10 @@ h2 { font-family: var(--mono); font-size: .72rem; margin: 0 0 .6rem; color: var(
 .navitem:hover { background: var(--surface-2); color: var(--text); }
 .navitem.active { background: var(--accent-dim); color: var(--accent-strong); font-weight: 600; }
 .navitem.active svg { opacity: 1; }
+.server-switch { display: flex; flex-direction: column; gap: .15rem; margin: .2rem 0 .6rem; padding: .25rem; border-radius: 8px; background: var(--surface-2); }
+.server-choice { padding: .4rem .55rem; border-radius: 6px; color: var(--muted); text-decoration: none; font-size: .88rem; overflow-wrap: anywhere; }
+.server-choice:hover { color: var(--text); }
+.server-choice.current { background: var(--accent-dim); color: var(--accent-strong); font-weight: 600; }
 .nav-group-label { font-family: var(--mono); padding: .7rem .7rem .3rem; font-size: .66rem; color: var(--faint); text-transform: uppercase; letter-spacing: .12em; }
 .sidebar-user { margin-top: auto; padding-top: .6rem; border-top: 1px solid var(--border); position: relative; }
 .userbtn { display: flex; align-items: center; gap: .55rem; width: 100%; text-align: left; background: none; border: 1px solid transparent; border-radius: 8px; color: var(--text); font: inherit; padding: .45rem .5rem; cursor: pointer; }
@@ -1197,8 +1201,18 @@ a.err-code-link:hover { color: var(--accent-strong); border-color: var(--accent)
 /* Menu mobile replié (retour test téléphone Jeremy 18/07) : sous 900px la
    nav ne montre que marque + bouton ☰ ; le menu déplié redevient une liste
    VERTICALE (l'active y est lisible, contrairement au pavé horizontal). */
-.nav-burger { display: none; }
+.nav-burger, .server-current { display: none; }
 @media (max-width: 1024px) {
+  /* Replié : le nom du serveur affiché suffit ; le choix est dans le menu. */
+  .server-switch { display: none; }
+  .server-current {
+    display: block; max-width: 38vw; padding: .2rem .5rem; border-radius: 6px;
+    background: var(--accent-dim); color: var(--accent-strong); font-size: .82rem;
+    font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .sidebar.open { flex-wrap: nowrap; }
+  .sidebar.open .server-switch { display: flex; }
+  .sidebar.open .server-current { display: none; }
   .nav-burger {
     display: inline-flex; align-items: center; justify-content: center;
     margin-left: auto; width: 40px; height: 40px; padding: 0;
@@ -1269,16 +1283,9 @@ a.err-code-link:hover { color: var(--accent-strong); border-color: var(--accent)
   display: inline-block; max-width: 100%; vertical-align: bottom;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* La colonne Rôle porte un menu déroulant ET son bouton. Elle était figée à
-   170 px, taillée pour des noms techniques courts (« viewer ») ; les libellés
-   en toutes lettres (« Administrateur ») débordaient sur la colonne des
-   actions — table-layout: fixed ne redimensionne pas, il laisse déborder. */
 .users-card table.audit th:nth-child(2) { width: 240px; }
 .users-card table.audit th:nth-child(3) { width: 360px; }
 .users-card table.audit td { overflow: hidden; }   /* filet : jamais de chevauchement */
-.role-form { display: flex; align-items: center; gap: .4rem; }
-.role-form select { min-width: 0; flex: 1 1 auto; }   /* se comprime au lieu de déborder */
-.role-form button { flex: 0 0 auto; }
 
 @media (max-width: 900px) {
   /* Écran étroit : le tableau défile déjà dans son cadre, on rend simplement
@@ -1404,3 +1411,51 @@ a.err-code-link:hover { color: var(--accent-strong); border-color: var(--accent)
 /* Préavis des maintenances programmées : « préavis 10 min » tronqué en
    « préavi » dans la largeur fixe des petits menus (vu le 03/11/2026). */
 .recurring-row .mini-select { width: auto; }
+
+/* Comptes : une ligne de droits par serveur. */
+.rights-line + .rights-line { margin-top: .25rem; }
+.users-card td.backup-acts { display: table-cell; }
+.users-card td.backup-acts form { display: inline; margin-left: .8rem; }
+@media (min-width: 1025px) {
+  .users-card table.audit th:nth-child(2) { width: 310px; }
+}
+/* Téléphone : une carte par compte, les actions sous les rôles. */
+@media (max-width: 640px) {
+  .users-card table.audit, .users-card tbody, .users-card tr,
+  .users-card td, .users-card td.backup-acts { display: block; width: auto; }
+  .users-card thead { display: none; }
+  .users-card table.audit td { border: 0; padding: .3rem 0; }
+  .users-card tr { padding: .7rem 0; border-bottom: 1px solid var(--border); }
+  .users-card tr:last-child { border-bottom: 0; }
+  .user-add-form .sched-form { flex-direction: column; align-items: stretch; }
+  .user-add-form .sched-form :is(input, select) { width: 100%; box-sizing: border-box; }
+}
+
+/* Comptes : modèles de droits, livrés et personnalisés. */
+.roles-card { max-width: 64rem; }
+.role-row { display: flex; gap: 1rem; justify-content: space-between; align-items: flex-start; padding: .6rem 0; border-bottom: 1px solid var(--border); }
+.role-row p { margin: .2rem 0 0; font-size: .85rem; }
+.role-row-acts { display: flex; gap: .8rem; flex: none; }
+.role-row-acts form { margin: 0; }
+.roles-card details { margin-top: .9rem; }
+.roles-card summary { cursor: pointer; font-weight: 600; }
+.role-edit { margin-top: .8rem; }
+.role-name { display: block; max-width: 20rem; }
+.perm-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: .8rem; margin: .8rem 0; }
+.perm-groups fieldset { border: 1px solid var(--border); border-radius: 8px; padding: .5rem .8rem; min-width: 0; }
+.perm-groups legend { font-size: .8rem; color: var(--muted); padding: 0 .3rem; }
+.perm-groups .check-row { display: flex; gap: .5rem; align-items: flex-start; margin: .35rem 0; font-size: .9rem; }
+@media (max-width: 640px) { .role-row { flex-direction: column; gap: .4rem; } }
+
+/* Comptes : cases à cocher par serveur. */
+.rights-card { max-width: 64rem; }
+.rights label.check-row { display: flex; flex-direction: row; gap: .5rem; align-items: flex-start; }
+.rights label.rights-model { display: flex; flex-direction: row; gap: .5rem; align-items: center; font-size: .85rem; color: var(--muted); }
+.rights .perm-groups[hidden] { display: none; }
+.users-card td.backup-acts > a { margin-right: .8rem; text-decoration: none; }
+.rights-server { border: 1px solid var(--border); border-radius: 10px; padding: .7rem 1rem; margin: .8rem 0; min-width: 0; }
+.rights-server[hidden] { display: none; }
+.rights-server > legend { font-weight: 600; padding: 0 .3rem; }
+.rights-owner { margin: .8rem 0; }
+.rights-head { display: flex; flex-wrap: wrap; gap: .6rem 1.5rem; align-items: center; justify-content: space-between; }
+.rights-model select { min-width: 0; flex: 0 1 auto; }

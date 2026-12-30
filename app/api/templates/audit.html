@@ -6,14 +6,14 @@
   {% for key, label in family_labels.items() %}
   {% if key == "all" or family_counts.get(key, 0) > 0 %}
   <a class="tab-link {{ 'on' if (f_family or 'all') == key }}"
-     href="/audit?{{ family_qs }}{% if family_qs %}&{% endif %}{% if key != 'all' %}family={{ key }}{% endif %}"
+     href="{{ base }}/audit?{{ family_qs }}{% if family_qs %}&{% endif %}{% if key != 'all' %}family={{ key }}{% endif %}"
      {% if (f_family or 'all') == key %}aria-current="page"{% endif %}>
     {{ label }} · {{ family_counts.get(key, 0) }}
   </a>
   {% endif %}
   {% endfor %}
 </div>
-<form method="get" action="/audit" class="audit-filters" id="auditFilters">
+<form method="get" action="{{ base }}/audit" class="audit-filters" id="auditFilters">
   <select name="user" aria-label="Filtrer par utilisateur">
     <option value="">— utilisateur —</option>
     {% for u in audit_users %}<option value="{{ u }}" {% if u == f_user %}selected{% endif %}>{{ names.get(u, u) }}{% if u in system_users or u == "scheduler" %} · auto{% endif %}</option>{% endfor %}
@@ -37,7 +37,7 @@
   <input name="q" value="{{ f_q }}" placeholder="texte dans le détail…"
          aria-label="Rechercher dans les détails" autocomplete="off">
   <button id="auditFilterBtn">Filtrer</button>
-  {% if filtered %}<a class="txtbtn reset-link" href="/audit">réinitialiser</a>{% endif %}
+  {% if filtered %}<a class="txtbtn reset-link" href="{{ base }}/audit">réinitialiser</a>{% endif %}
   {# Faits « en jeu » : le tchat est décoché par défaut, c'est lui qui noie le
      journal. `igset` distingue « rien de coché » de « pas encore choisi ». #}
   <input type="hidden" name="igset" value="1">
@@ -56,8 +56,8 @@
   {% if summary and (summary.errors or summary.denied) %}
   <p class="muted audit-summary">
     {{ summary.total }} entrée(s) sur la période ·
-    <a class="sum-ko" href="/audit?{{ family_qs }}{% if family_qs %}&{% endif %}outcome=error">{{ summary.errors }} échec(s)</a> ·
-    <a class="sum-ko" href="/audit?{{ family_qs }}{% if family_qs %}&{% endif %}outcome=denied">{{ summary.denied }} refus</a>
+    <a class="sum-ko" href="{{ base }}/audit?{{ family_qs }}{% if family_qs %}&{% endif %}outcome=error">{{ summary.errors }} échec(s)</a> ·
+    <a class="sum-ko" href="{{ base }}/audit?{{ family_qs }}{% if family_qs %}&{% endif %}outcome=denied">{{ summary.denied }} refus</a>
   </p>
   {% endif %}
   {% if rows %}
@@ -167,9 +167,9 @@
   </div>
   {% if total_pages > 1 %}
   <nav class="pager">
-    {% if page > 1 %}<a href="/audit?{{ filter_qs }}{% if filter_qs %}&{% endif %}page={{ page - 1 }}">← plus récent</a>{% endif %}
+    {% if page > 1 %}<a href="{{ base }}/audit?{{ filter_qs }}{% if filter_qs %}&{% endif %}page={{ page - 1 }}">← plus récent</a>{% endif %}
     <span class="muted">page {{ page }}/{{ total_pages }} · {{ total_entries }} opérations</span>
-    {% if page < total_pages %}<a href="/audit?{{ filter_qs }}{% if filter_qs %}&{% endif %}page={{ page + 1 }}">plus ancien →</a>{% endif %}
+    {% if page < total_pages %}<a href="{{ base }}/audit?{{ filter_qs }}{% if filter_qs %}&{% endif %}page={{ page + 1 }}">plus ancien →</a>{% endif %}
   </nav>
   {% endif %}
   {% else %}

@@ -126,7 +126,7 @@
     </table>
   </div>
   {% if panel_mode and messages_total > aperçu %}
-  <p class="section-hint"><a href="/players/{{ player_name }}#pd-messages">Voir les {{ messages_total }} messages</a></p>
+  <p class="section-hint"><a href="{{ base }}/players/{{ player_name }}#pd-messages">Voir les {{ messages_total }} messages</a></p>
   {% endif %}
 </section>
 </div>
@@ -157,7 +157,7 @@
     </table>
   </div>
   {% if panel_mode and sessions | length > aperçu %}
-  <p class="section-hint"><a href="/players/{{ player_name }}#pd-sessions">Voir les {{ sessions | length }} sessions</a></p>
+  <p class="section-hint"><a href="{{ base }}/players/{{ player_name }}#pd-sessions">Voir les {{ sessions | length }} sessions</a></p>
   {% endif %}
   {% else %}
   <p class="muted">Aucune session enregistrée pour ce joueur.</p>

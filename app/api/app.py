@@ -19,6 +19,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from api.auth import Argon2Hasher
 from api.login_security import ClientIpResolver, LoginAttemptLimiter
+from api.server_scope import ServerScopeMiddleware
 from api.sessions import SessionRegistry
 from api.routes import router
 from config import (
@@ -26,6 +27,7 @@ from config import (
     build_app_update_checker,
     build_archive_verifier,
     build_display_names,
+    build_extra_service,
     build_health_watcher,
     build_mod_update_checker,
     build_perf_watcher,
@@ -36,6 +38,7 @@ from config import (
     build_service,
     build_storage_history_watcher,
     build_temp_bans,
+    extra_server_settings,
     load_rbac,
     migrate_yaml_users,
 )
@@ -44,6 +47,7 @@ from maintenance_scheduler import MaintenanceScheduler
 from restart_scheduler import RestartWarningScheduler
 from restore_coordinator import RestoreCoordinator
 from scheduler import BackupScheduler
+from server_registry import ManagedServer, ServerRegistry
 from tempban_scheduler import TempBanScheduler
 
 logger = logging.getLogger("mc_admin")
@@ -109,6 +113,48 @@ def _known_players_reader(settings):
     return read
 
 
+def build_managed_server(settings, entry) -> ManagedServer:
+    """Service et tâches de fond d'un serveur supplémentaire.
+
+    Pas d'alerte « serveur arrêté » : un seul de ces serveurs tourne à la fois,
+    les autres sont arrêtés volontairement. Pas de tâche de sauvegarde, de
+    restauration ni de maintenance : leurs outils sont ceux du principal."""
+    from adapters.notifications import PrefixedNotifier
+
+    service = build_extra_service(settings, entry)
+    own = extra_server_settings(settings, entry)
+    return ManagedServer(entry, service, [
+        ("player-watcher", PlayerLogWatcher(
+            own.mc_log_file,
+            build_player_history(own),
+            notifier=PrefixedNotifier(build_notifications(own), entry.name),
+            game_events=build_game_events(own),
+            known_players=_known_players_reader(own),
+            chat_retention_days=own.chat_retention_days,
+        )),
+        ("tempban-scheduler", TempBanScheduler(
+            service, build_temp_bans(own), own.temp_ban_poll_seconds)),
+        ("restart-scheduler", RestartWarningScheduler(service, own.restart_poll_seconds)),
+    ])
+
+
+def _build_registry(settings, main_service) -> ServerRegistry:
+    from adapters.servers_store import JsonServers
+
+    entries = JsonServers(settings.servers_file).list_servers()
+    registry = ServerRegistry(
+        entries[0].id if entries else "principal", main_service,
+        builder=lambda entry: build_managed_server(settings, entry))
+    seen = {entries[0].container} if entries else set()
+    for entry in entries[1:]:
+        if entry.container in seen:
+            logger.error("serveur %r ignoré : conteneur déjà administré", entry.id)
+            continue
+        if registry.register(entry):
+            seen.add(entry.container)
+    return registry
+
+
 def create_app(
     settings: Settings | None = None,
     service=None,
@@ -132,6 +178,7 @@ def create_app(
     api_token_store=None,
     map_open=None,
     app_update_checker=None,
+    server_registry=None,
 ) -> FastAPI:
     settings = settings or Settings.from_env()
     if not settings.session_secret:
@@ -145,8 +192,13 @@ def create_app(
     # Migration one-shot V6.5 : les comptes d'un roles.yml historique passent
     # dans users.json/passwords.json AVANT le chargement — cf. config.
     migrate_yaml_users(settings.rbac_config, users_store, password_store)
-    users, roles = load_rbac(settings.rbac_config, settings.users_file)
+    users, roles = load_rbac(
+        settings.rbac_config, settings.users_file, settings.custom_roles_file)
     built_service = service if service is not None else build_service(settings)
+    # Un service injecté (tests) vient sans serveurs supplémentaires.
+    registry = server_registry if server_registry is not None else (
+        ServerRegistry("principal", built_service) if service is not None
+        else _build_registry(settings, built_service))
     backup_scheduler = (
         scheduler if scheduler is not None else BackupScheduler(built_service)
     )
@@ -220,6 +272,7 @@ def create_app(
         ("perf-watcher", perf),
         ("mod-update-checker", mod_checker),
         ("app-update-checker", app_checker),
+        ("extra-servers", registry),
     )
 
     @asynccontextmanager
@@ -236,10 +289,15 @@ def create_app(
         same_site="lax",
     )
 
+    app.add_middleware(ServerScopeMiddleware)
+
     app.state.settings = settings
+    app.state.registry = registry
     app.state.users = users
     app.state.roles = roles
     app.state.users_store = users_store
+    from adapters.custom_roles import JsonCustomRoles
+    app.state.custom_roles = JsonCustomRoles(settings.custom_roles_file)
     app.state.service = built_service
     # Relais borné de la carte web (page Carte) — injectable pour les tests.
     if map_open is None:
@@ -291,6 +349,7 @@ def create_app(
     from api.api_v1 import create_api_app
     api_app = create_api_app()
     api_app.state.service = built_service
+    api_app.state.registry = registry
     api_app.state.roles = roles
     api_app.state.api_tokens = app.state.api_tokens
     app.mount("/api/v1", api_app)

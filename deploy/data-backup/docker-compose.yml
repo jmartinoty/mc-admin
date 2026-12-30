@@ -1,0 +1,58 @@
+# Copie chiffrée hors du NAS de l'état de mc-admin (voir README.md).
+# Stack À PART : la mettre à jour ne recrée ni mc-admin ni Minecraft.
+name: mc-admin-data-backup
+
+services:
+  backup:
+    build:
+      context: .
+      network: host
+    image: mc-admin-data-backup:local
+    container_name: mc-admin-data-backup
+    restart: unless-stopped
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - type: bind
+        source: /Volume1/Projects/mc-admin/data
+        target: /source
+        read_only: true
+        bind: { create_host_path: false }
+      # Clé publique PROPRE à mc-admin (non versionnée, à poser ici).
+      - type: bind
+        source: ./age_recipient.txt
+        target: /age_recipient.txt
+        read_only: true
+        bind: { create_host_path: false }
+      # Session Proton partagée avec les autres sauvegardes : rclone la
+      # renouvelle sur place, une copie invaliderait l'autre.
+      - type: bind
+        source: /Volume1/AppData/coach/secrets/offsite
+        target: /config
+        bind: { create_host_path: false }
+      - ./state:/state
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    read_only: true
+    tmpfs: ["/tmp:size=128m"]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    # Malade si le dernier succès a plus de 36 h.
+    healthcheck:
+      test: ["CMD-SHELL", "[ -s /state/last_success ] && [ $$(( $$(date +%s) - $$(cat /state/last_success) )) -lt 129600 ]"]
+      interval: 30m
+      timeout: 10s
+      start_period: 1m
+      start_interval: 10s
+      retries: 1
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+
+networks:
+  # Plage explicite : celles de Docker par défaut sont épuisées sur ce NAS.
+  default:
+    ipam:
+      config:
+        - subnet: 172.29.52.96/28

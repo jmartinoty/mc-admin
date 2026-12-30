@@ -188,6 +188,7 @@ class ServiceCore:
         world_dir: str = "world",
         mods: ModsPort | None = None,
         servers: ServersPort | None = None,
+        server_id: str | None = None,
         server_discovery: ServerDiscoveryPort | None = None,
         watched: WatchedContainersPort | None = None,
         companion_port_factory=None,
@@ -235,6 +236,9 @@ class ServiceCore:
         self._world_dir = world_dir
         self._mods = mods
         self._servers = servers
+        # Entrée de `servers` pilotée par CE service ; None = la première
+        # (serveur principal).
+        self._server_id = server_id
         self._server_discovery = server_discovery
         self._watched = watched
         self._companion_port_factory = companion_port_factory

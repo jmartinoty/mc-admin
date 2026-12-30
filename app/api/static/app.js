@@ -12,7 +12,7 @@
 
   async function refresh() {
     try {
-      const res = await fetch("/fragment/status", { headers: { "X-Requested-With": "fetch" } });
+      const res = await fetch((document.documentElement.getAttribute("data-base") || "") + "/fragment/status", { headers: { "X-Requested-With": "fetch" } });
       if (!res.ok) {
         if (window.mc && window.mc.reportNetwork) window.mc.reportNetwork("status", false);
         return;

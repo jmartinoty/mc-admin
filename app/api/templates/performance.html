@@ -36,7 +36,7 @@
     </h2>
     <nav class="perf-ranges" aria-label="Plage du graphe MSPT">
       {% for key, label in perf_ranges %}
-      <a class="rangelink {{ 'on' if key == perf_range }}" href="/performance?range={{ key }}"
+      <a class="rangelink {{ 'on' if key == perf_range }}" href="{{ base }}/performance?range={{ key }}"
          {% if key == perf_range %}aria-current="true"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
@@ -46,7 +46,7 @@
       de plage ci-dessus suffisent. Le script y ajoute ensuite le glisser et le
       zoom, en s'accrochant aux data-* ci-dessous. #}
   <div class="perf-chart-wrap" data-perf-chart
-       data-url="/fragments/mspt.json"
+       data-url="{{ base }}/fragments/mspt.json"
        data-debut="{{ mspt_chart.debut }}" data-fin="{{ mspt_chart.fin }}">
   <svg class="perf-chart" viewBox="0 0 600 140" preserveAspectRatio="none" role="img"
        data-perf-svg
@@ -100,7 +100,7 @@
     <ul>
       {% for r in ralentissements %}
       <li>
-        <a href="/performance?start={{ r.debut }}&amp;end={{ r.fin }}"
+        <a href="{{ base }}/performance?start={{ r.debut }}&amp;end={{ r.fin }}"
            title="Recadre la courbe sur cet épisode"
            data-perf-ancre data-debut="{{ r.debut }}" data-fin="{{ r.fin }}"
            {% if r.en_cours %}class="perf-incident-actif"{% endif %}>{{ r.quand }}</a>
@@ -117,7 +117,7 @@
 {% if can_manage_alerts %}
 <section class="card">
   <h2>Seuils d'alerte <span class="bc-sub">quand mc-admin envoie une alerte (Discord/Telegram)</span></h2>
-  <form method="post" action="/actions/performance/thresholds" class="inline alert-thresholds-form">
+  <form method="post" action="{{ base }}/actions/performance/thresholds" class="inline alert-thresholds-form">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>MSPT
       <span class="mini"><input type="number" name="mspt_threshold_ms" min="1" max="1000" step="1"
@@ -201,11 +201,11 @@
   <h2>Profil spark <span class="bc-sub">analyse fine par chunk, mod et tick</span></h2>
   {% if profiling_seconds %}
   <p class="muted" id="sparkCountdown" data-seconds="{{ profiling_seconds }}"
-     data-stop-url="/actions/performance/profile/stop" data-csrf="{{ csrf_token }}">
+     data-stop-url="{{ base }}/actions/performance/profile/stop" data-csrf="{{ csrf_token }}">
     Profilage en cours… <b><span id="sparkRemaining">{{ profiling_seconds }}</span> s</b> —
     reste sur cette page, le profil sera sauvegardé automatiquement.</p>
   {% else %}
-  <form method="post" action="/actions/performance/profile" class="inline spark-actions">
+  <form method="post" action="{{ base }}/actions/performance/profile" class="inline spark-actions">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <label>Durée
       <select name="seconds">
@@ -233,7 +233,7 @@
           <td class="tnum">{{ p.filename }}</td>
           <td class="muted">{{ (p.size_bytes / 1024) | round(1) }} Kio</td>
           <td class="muted">{{ p.created_at.strftime("%d/%m/%Y %H:%M") }}</td>
-          <td><a class="button small" href="/performance/spark/{{ p.filename }}/download">Télécharger</a></td>
+          <td><a class="button small" href="{{ base }}/performance/spark/{{ p.filename }}/download">Télécharger</a></td>
         </tr>
         {% endfor %}
       </tbody>
@@ -262,7 +262,7 @@
     var body = new URLSearchParams();
     body.set("csrf_token", box.getAttribute("data-csrf"));
     fetch(box.getAttribute("data-stop-url"), { method: "POST", body: body })
-      .finally(function () { window.location = "/performance"; });
+      .finally(function () { window.location = "{{ base }}/performance"; });
   }, 1000);
 })();
 </script>

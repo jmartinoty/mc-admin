@@ -22,6 +22,7 @@ from pydantic import BaseModel
 
 from domain.errors import DomainError, PermissionDenied
 from domain.model import User
+from domain.rbac import server_roles
 
 
 # ---- modèles de réponse (schéma OpenAPI) ----
@@ -64,7 +65,8 @@ class ContainerHealthModel(BaseModel):
 
 def _bearer_user(request: Request) -> User:
     """Résout le jeton porteur en `User` (rôle du jeton). 401 si absent/inconnu,
-    403 si le rôle référencé n'existe plus."""
+    403 si le rôle ou le serveur référencé n'existe plus. Le jeton désigne SON
+    serveur : l'appelant ne peut pas en demander un autre."""
     header = request.headers.get("authorization", "")
     scheme, _, raw = header.partition(" ")
     if scheme.lower() != "bearer" or not raw.strip():
@@ -80,7 +82,11 @@ def _bearer_user(request: Request) -> User:
             detail="Jeton d'API invalide.",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    role = request.app.state.roles.get(info.role)
+    state = request.app.state
+    request.state.service = state.registry.service(info.server) if info.server else state.service
+    if request.state.service is None:
+        raise HTTPException(status_code=403, detail="Le serveur de ce jeton n'existe plus.")
+    role = (server_roles(state.roles) if info.server else state.roles).get(info.role)
     if role is None:
         raise HTTPException(status_code=403, detail="Le rôle de ce jeton n'existe plus.")
     return User(username=f"api:{info.label}", role=role)
@@ -109,7 +115,7 @@ def create_api_app() -> FastAPI:
 
     @api.get("/status", response_model=StatusModel, summary="État du serveur.")
     def status(request: Request, user: User = Depends(_bearer_user)) -> StatusModel:
-        result = request.app.state.service.get_status(user)
+        result = request.state.service.get_status(user)
         return StatusModel(
             online=result.container.running,
             players_available=result.players_available,
@@ -132,14 +138,14 @@ def create_api_app() -> FastAPI:
                 total_seconds=summary.total_seconds,
                 last_seen=summary.last_seen,
             )
-            for summary in request.app.state.service.player_history(user)
+            for summary in request.state.service.player_history(user)
         ]
 
     @api.get("/metrics", response_model=list[MetricModel], summary="Métriques instantanées.")
     def metrics(request: Request, user: User = Depends(_bearer_user)) -> list[MetricModel]:
         return [
             MetricModel(key=m.key, label=m.label, unit=m.unit, value=m.value)
-            for m in request.app.state.service.metrics_snapshot(user)
+            for m in request.state.service.metrics_snapshot(user)
         ]
 
     @api.get("/infra", response_model=list[ContainerHealthModel], summary="État des conteneurs surveillés.")
@@ -151,7 +157,7 @@ def create_api_app() -> FastAPI:
                 status=state.status,
                 health=state.health,
             )
-            for state in request.app.state.service.infra_status(user)
+            for state in request.state.service.infra_status(user)
         ]
 
     return api

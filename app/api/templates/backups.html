@@ -28,7 +28,7 @@
     </p>
     <div class="pc-actions">
       {% set scheduled = p.daily_at or p.hours %}
-      <form method="post" action="/actions/backup-profiles/{{ p.id }}/run">
+      <form method="post" action="{{ base }}/actions/backup-profiles/{{ p.id }}/run">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         {% if scheduled %}
         {# profil planifié : il tourne tout seul — le lancement ad hoc reste
@@ -45,12 +45,12 @@
               data-hours="{{ p.hours | int }}" data-daily="{{ p.daily_at or '' }}"
               data-days="{{ p.retention_daily_days }}" data-months="{{ p.retention_monthly_months }}"
               data-dest="{{ p.dest }}">Modifier</button>
-      <form method="post" action="/actions/backup-profiles/{{ p.id }}/toggle">
+      <form method="post" action="{{ base }}/actions/backup-profiles/{{ p.id }}/toggle">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="enabled" value="{{ '0' if p.enabled else '1' }}">
         <button class="txtbtn">{{ "Suspendre" if p.enabled else "Reprendre" }}</button>
       </form>
-      <form method="post" action="/actions/backup-profiles/{{ p.id }}/delete" class="js-confirm-form"
+      <form method="post" action="{{ base }}/actions/backup-profiles/{{ p.id }}/delete" class="js-confirm-form"
             data-confirm="Supprimer la configuration « {{ p.name }} » ? Ses archives existantes sont conservées.">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="button" class="txtbtn danger-link js-confirm-open">Supprimer</button>
@@ -66,6 +66,8 @@
   </button>
   {% endif %}
 </section>
+{% elif base %}
+<section class="card"><p class="muted">Les sauvegardes ne sont pas encore disponibles pour ce serveur.</p></section>
 {% elif can_manage %}
 <section class="card profile-empty">
   <p><b>Aucune sauvegarde configurée.</b></p>
@@ -80,7 +82,7 @@
 {% if can_manage %}
 <dialog class="player-dialog profile-dialog" id="profileDialog"
         aria-labelledby="profileDialogTitle">
-  <form method="post" action="/actions/backup-profiles" class="player-dialog-box" id="profileForm">
+  <form method="post" action="{{ base }}/actions/backup-profiles" class="player-dialog-box" id="profileForm">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <h2 id="profileDialogTitle" class="sr-only">Nouvelle configuration de sauvegarde</h2>
     <div class="wizard-dots" id="profileDots" aria-hidden="true">
@@ -196,7 +198,7 @@
   <div class="archive-filter-tabs">
     {% for key, label in archive_type_labels.items() %}
     <a class="tab-link {{ 'on' if archive_filter == key }}"
-       href="/backups?type={{ key }}"
+       href="{{ base }}/backups?type={{ key }}"
        {% if archive_filter == key %}aria-current="page"{% endif %}>
       {{ label }} · {{ archive_counts.get(key, 0) }}
     </a>
@@ -259,14 +261,14 @@
             {% if operation_locked %}
             <span class="button small disabled" title="Indisponible pendant une sauvegarde ou une restauration">Télécharger</span>
             {% else %}
-            <a class="button small" href="/backups/{{ a.filename }}/download">Télécharger</a>
+            <a class="button small" href="{{ base }}/backups/{{ a.filename }}/download">Télécharger</a>
             {% endif %}
             {% endif %}
             {% if can_restore %}
             {% if operation_locked %}
             <button class="danger small" disabled title="Une sauvegarde ou une restauration est déjà en cours">Restaurer</button>
             {% else %}
-            <form method="post" action="/actions/restore" class="js-restore-form"
+            <form method="post" action="{{ base }}/actions/restore" class="js-restore-form"
                   data-archive="{{ a.filename }}"
                   data-size="{{ (a.size_bytes / 1048576) | round(1) }} Mio"
                   data-created="{{ a.created_at.strftime('%d/%m/%Y %H:%M') }}">
@@ -367,7 +369,7 @@
       preflightOk = false;
       updateRestoreConfirm();
       setPreflight("checking", ["Vérification en cours…"]);
-      fetch("/backups/restore-preflight?filename=" + encodeURIComponent(filename), {
+      fetch("{{ base }}/backups/restore-preflight?filename=" + encodeURIComponent(filename), {
         headers: { "X-Requested-With": "fetch" }
       })
         .then(function (res) { return res.ok ? res.json() : { ok: false, issues: ["Vérifications impossibles — réessayer."] }; })
@@ -496,7 +498,7 @@
       });
     });
     function openProfileDialog(data) {
-      pForm.action = data ? "/actions/backup-profiles/" + data.id + "/update" : "/actions/backup-profiles";
+      pForm.action = data ? "{{ base }}/actions/backup-profiles/" + data.id + "/update" : "{{ base }}/actions/backup-profiles";
       pTitle.textContent = data ? "Modifier « " + data.name + " »" : "Nouvelle configuration";
       pSubmit.textContent = data ? "Enregistrer" : "Créer";
       pName.value = data ? data.name : "";
@@ -584,7 +586,7 @@
     function pollChecks() {
       var remaining = document.querySelectorAll(".js-check[data-state='pending'], .js-check[data-state='checking']");
       if (!remaining.length) return;  // tout est vérifié : on arrête
-      fetch("/backups/archive-checks", { headers: { "X-Requested-With": "fetch" } })
+      fetch("{{ base }}/backups/archive-checks", { headers: { "X-Requested-With": "fetch" } })
         .then(function (res) { return res.ok ? res.json() : null; })
         .then(function (data) {
           if (!data || !data.checks) return;

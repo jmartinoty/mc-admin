@@ -362,10 +362,9 @@ class BackupOutcome:
 
 @dataclass(frozen=True)
 class ServerEntry:
-    """Un serveur Minecraft administré (V6.3). Fondation du multi-serveur :
-    pour l'instant, seule la PREMIÈRE entrée est pilotée (les adapters sont
-    construits au démarrage) — les suivantes sont enregistrées pour la V7.
-    Le mot de passe RCON reste dans l'environnement, jamais dans ce fichier."""
+    """Un serveur Minecraft administré. La première entrée est le serveur
+    principal, les suivantes ont chacune leur service (server_registry.py).
+    Le mot de passe RCON n'est jamais dans ce fichier."""
 
     id: str
     name: str

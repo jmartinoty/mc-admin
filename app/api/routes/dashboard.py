@@ -18,9 +18,20 @@ from fastapi.responses import (
 )
 
 from adapters.map_fetch import MapUnreachable
-from api.routes.common import _csrf, _current, _nav_context, _redirect_target, _require_csrf, flash_error, templates
-from config import APP_VERSION
-from domain.errors import DomainError, PermissionDenied
+from api.routes.common import (
+    _csrf,
+    _current,
+    _nav_context,
+    _redirect_target,
+    _require_csrf,
+    accessible_servers,
+    flash_error,
+    is_main_server,
+    templates,
+)
+from api.server_scope import service_of
+from config import APP_VERSION, build_rcon_secret
+from domain.errors import DomainError, InvalidGameValue, PermissionDenied
 from domain.model import TICK_BUDGET_MS, Permission
 
 router = APIRouter()
@@ -98,7 +109,7 @@ def _game_state(status, maintenance=None) -> str | None:
     return "unreachable"
 
 def _status_context(request: Request, user) -> dict:
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         status = svc.get_status(user)
     except PermissionDenied as exc:
@@ -129,7 +140,7 @@ def _status_context(request: Request, user) -> dict:
         "server_address": server_address,
         "maintenance": maintenance,
         "maintenance_view": _maintenance_view(request, maintenance),
-        "can_maintenance": user.can(Permission.MAINTENANCE),
+        "can_maintenance": user.can(Permission.MAINTENANCE) and is_main_server(request),
         "metrics": metrics,
         "status": status,
         "game_state": _game_state(status, maintenance),
@@ -163,6 +174,13 @@ def index(request: Request):
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
+    if not user.can(Permission.STATUS):
+        # Compte sans accès au serveur principal : on l'ouvre sur le sien.
+        servers = accessible_servers(request, user)
+        if servers:
+            return RedirectResponse(servers[0]["url"], status_code=303)
+        return templates.TemplateResponse(
+            request, "no_server.html", _nav_context(request, user, "status"))
     ctx = {
         **_nav_context(request, user, "status"),
         **_status_context(request, user),
@@ -171,10 +189,10 @@ def index(request: Request):
     # Carte mise à jour : page complète uniquement (le check interroge Mojang —
     # pas question de le mettre dans le fragment pollé toutes les 5 s).
     ctx["recurring_restart"] = (
-        request.app.state.service.recurring_restart_status(user) if user.can(Permission.RESTART) else None
+        service_of(request).recurring_restart_status(user) if user.can(Permission.RESTART) else None
     )
     ctx["scheduled_maintenance"] = (
-        request.app.state.service.list_scheduled_maintenance(user)
+        service_of(request).list_scheduled_maintenance(user)
         if user.can(Permission.MAINTENANCE) else []
     )
     ctx["weekday_labels"] = ("Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim")
@@ -198,12 +216,12 @@ def index(request: Request):
     ctx["infra"] = None
     if ctx["show_infra"]:
         try:
-            infra = request.app.state.service.infra_status(user)
+            infra = service_of(request).infra_status(user)
             ctx["infra"] = infra if len(infra) > 1 else None
         except DomainError:
             pass
     try:
-        ctx["mod_count"] = len(request.app.state.service.mods_list(user))
+        ctx["mod_count"] = len(service_of(request).mods_list(user))
     except DomainError:
         ctx["mod_count"] = None
     ctx["can_game"] = user.can(Permission.GAME_SETTINGS)
@@ -212,7 +230,7 @@ def index(request: Request):
     ctx["game"] = None
     if ctx["can_game"]:
         try:
-            ctx["game"] = request.app.state.service.game_settings(user)
+            ctx["game"] = service_of(request).game_settings(user)
         except DomainError:
             ctx["game"] = None  # RCON injoignable -> carte « indisponible »
     ctx["can_update"] = user.can(Permission.UPDATE)
@@ -220,11 +238,11 @@ def index(request: Request):
     ctx["app_update"] = None
     if ctx["can_update"]:
         try:
-            ctx["update"] = request.app.state.service.update_status(user)
+            ctx["update"] = service_of(request).update_status(user)
         except DomainError:
             ctx["update"] = None
         try:
-            status = request.app.state.service.app_update_status(user, APP_VERSION)
+            status = service_of(request).app_update_status(user, APP_VERSION)
             ctx["app_update"] = status if (status.update_available and not status.snoozed) else None
         except DomainError:
             ctx["app_update"] = None
@@ -238,7 +256,7 @@ def action_app_update(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.apply_app_update(user)
+        service_of(request).apply_app_update(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -255,7 +273,7 @@ def action_app_update_snooze(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.snooze_app_update(user)
+        service_of(request).snooze_app_update(user)
         request.session["flash"] = "Rappel reporté à demain."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -284,7 +302,7 @@ def console_page(request: Request):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        request.app.state.service.can_access_console(user)
+        service_of(request).can_access_console(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     ctx = _nav_context(request, user, "console")
@@ -302,7 +320,7 @@ def action_rcon(request: Request, command: str = Form(...), csrf_token: str = Fo
     _require_csrf(request, csrf_token)
     request.session["rcon_command"] = command
     try:
-        request.session["rcon_output"] = request.app.state.service.run_rcon(user, command)
+        request.session["rcon_output"] = service_of(request).run_rcon(user, command)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -329,7 +347,7 @@ def action_restart(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.restart(user)
+        service_of(request).restart(user)
         request.session["flash"] = "Redémarrage demandé."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -355,10 +373,10 @@ def action_schedule_restart(
     try:
         minutes_value = float(minutes) if minutes.strip() else float(seconds or "0") / 60.0
         if minutes_value <= 0:
-            request.app.state.service.restart(user)
+            service_of(request).restart(user)
             request.session["flash"] = "Redémarrage demandé."
         else:
-            request.app.state.service.schedule_restart(
+            service_of(request).schedule_restart(
                 user, minutes_value, defer_if_players=bool(defer_if_players)
             )
             delay_txt = (
@@ -388,10 +406,10 @@ def action_recurring_restart(
     _require_csrf(request, csrf_token)
     try:
         if disable:
-            request.app.state.service.clear_recurring_restart(user)
+            service_of(request).clear_recurring_restart(user)
             request.session["flash"] = "Redémarrage quotidien désactivé."
         else:
-            request.app.state.service.set_recurring_restart(
+            service_of(request).set_recurring_restart(
                 user, time_hhmm.strip(), int(lead_seconds),
                 defer_if_players=bool(defer_if_players),
             )
@@ -410,7 +428,7 @@ def action_cancel_restart(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.cancel_scheduled_restart(user)
+        service_of(request).cancel_scheduled_restart(user)
         request.session["flash"] = "Programmation de redémarrage annulée."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -424,7 +442,7 @@ def action_start(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.start(user)
+        service_of(request).start(user)
         request.session["flash"] = "Démarrage demandé."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -440,7 +458,7 @@ def action_stop(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.stop(user)
+        service_of(request).stop(user)
         request.session["flash"] = "Arrêt demandé."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -475,7 +493,7 @@ def action_enter_maintenance(
             grace = _minutes_until(at_time.strip())
         else:
             grace = float(grace_minutes) if grace_minutes.strip() else 0.0
-        request.app.state.service.enter_maintenance(
+        service_of(request).enter_maintenance(
             user, message=message, until=until, grace_minutes=grace,
             defer_if_players=bool(defer_if_players), reopen_hhmm=reopen_at,
         )
@@ -513,7 +531,7 @@ def action_scheduled_maintenance_add(
     _require_csrf(request, csrf_token)
     try:
         days = tuple(int(w) for w in weekdays if w.strip().lstrip("-").isdigit())
-        request.app.state.service.add_scheduled_maintenance(
+        service_of(request).add_scheduled_maintenance(
             user, kind=kind.strip(), time_hhmm=time_hhmm.strip(),
             date=date.strip(), weekdays=days, lead_seconds=int(lead_seconds),
             message=message, until=until, defer_if_players=bool(defer_if_players),
@@ -539,7 +557,7 @@ def action_scheduled_maintenance_remove(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.remove_scheduled_maintenance(user, entry_id.strip())
+        service_of(request).remove_scheduled_maintenance(user, entry_id.strip())
         request.session["flash"] = "Maintenance programmée retirée."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -556,7 +574,7 @@ def action_cancel_maintenance(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.cancel_pending_maintenance(user)
+        service_of(request).cancel_pending_maintenance(user)
         request.session["flash"] = "Fermeture annulée : le serveur reste ouvert."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -575,7 +593,7 @@ def action_maintenance_reopen(request: Request, reopen_at: str = Form(""),
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.set_maintenance_reopen(user, reopen_at)
+        service_of(request).set_maintenance_reopen(user, reopen_at)
         request.session["flash"] = (
             f"Réouverture automatique à {reopen_at.strip()}." if reopen_at.strip()
             else "Réouverture manuelle : le serveur reste fermé jusqu'au bouton « Rouvrir »."
@@ -595,7 +613,7 @@ def action_exit_maintenance(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.exit_maintenance(user)
+        service_of(request).exit_maintenance(user)
         request.session["flash"] = "Maintenance terminée : le serveur redémarre."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -615,7 +633,7 @@ def action_update(request: Request, csrf_token: str = Form(...), force: str = Fo
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.apply_update(user, force=(force == "yes"))
+        service_of(request).apply_update(user, force=(force == "yes"))
         request.session["flash"] = "Mise à jour lancée : le serveur va être recréé dans quelques instants."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -633,7 +651,7 @@ def _game_action(request: Request, csrf_token: str, apply, redirect_to: str = "/
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        apply(request.app.state.service, user)
+        apply(service_of(request), user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -666,16 +684,23 @@ def servers_page(request: Request):
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    svc = request.app.state.service
+    svc = service_of(request)
+    registry = request.app.state.registry
     try:
         ctx = _nav_context(request, user, "servers")
+        # Un serveur supplémentaire se teste à la demande : arrêté, ses tests
+        # attendraient le réseau à chaque affichage de la page.
+        checked = request.query_params.get("check", "")
+        ctx["checked_id"] = checked if checked in registry.extra_ids() else ""
+        ctx["extra_checks"] = (registry.service(checked).connection_checks(user)
+                               if ctx["checked_id"] else [])
+        ctx["extra_ids"] = registry.extra_ids()
         ctx["servers"] = svc.servers_list(user)
         ctx["checks"] = svc.connection_checks(user)
         ctx["detected"] = svc.discover_servers(user)
         ctx["active_container"] = svc.active_server_container(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    ctx["checks_ok"] = sum(1 for c in ctx["checks"] if c.ok)
     return templates.TemplateResponse(request, "servers.html", ctx)
 
 
@@ -687,7 +712,7 @@ def action_server_address(request: Request, server_id: str,
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.set_server_address(user, server_id, address)
+        service_of(request).set_server_address(user, server_id, address)
         request.session["flash"] = ("Adresse de connexion enregistrée — visible sur le tableau de bord."
                                     if address.strip() else "Adresse de connexion effacée.")
     except PermissionDenied as exc:
@@ -695,6 +720,35 @@ def action_server_address(request: Request, server_id: str,
     except DomainError as exc:
         flash_error(request, "L'adresse n'a pas pu être enregistrée", code="SRV-07", details=str(exc))
     return RedirectResponse("/servers", status_code=303)
+
+
+@router.post("/actions/servers/{server_id}/rcon-password")
+def action_server_rcon_password(request: Request, server_id: str,
+                                rcon_password: str = Form(""), csrf_token: str = Form(...)):
+    """Mot de passe RCON d'un serveur supplémentaire. Celui du principal reste
+    dans l'environnement. Relu à chaque connexion : effet immédiat."""
+    user = _current(request)
+    if user is None:
+        return RedirectResponse("/login", status_code=303)
+    _require_csrf(request, csrf_token)
+    try:
+        if server_id not in request.app.state.registry.extra_ids():
+            raise InvalidGameValue(f"serveur inconnu : {server_id}")
+        _check_rcon_password(rcon_password)
+        service_of(request).record_rcon_secret_change(user, server_id)
+        build_rcon_secret(request.app.state.settings, server_id).set(rcon_password)
+        request.session["flash"] = "Mot de passe RCON enregistré."
+    except PermissionDenied as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except (DomainError, OSError) as exc:
+        flash_error(request, "Le mot de passe n'a pas pu être enregistré", code="SRV-10", details=str(exc))
+    return RedirectResponse(f"/servers?check={urllib.parse.quote(server_id)}", status_code=303)
+
+
+def _check_rcon_password(value: str) -> None:
+    # Le message ne cite jamais la valeur refusée.
+    if not value or len(value) > 200 or not value.isprintable():
+        raise InvalidGameValue("mot de passe vide, trop long ou avec des caractères interdits")
 
 
 @router.get("/map")
@@ -706,10 +760,9 @@ def map_page(request: Request):
     if not ctx["map_url"] and not user.can(Permission.SERVER_MANAGE):
         # Pas de carte configurée : seul l'owner voit l'assistant.
         return RedirectResponse("/", status_code=303)
-    svc = request.app.state.service
+    svc = service_of(request)
     if user.can(Permission.SERVER_MANAGE):
-        servers = svc.servers_list(user)
-        first = servers[0] if servers else None
+        first = svc.own_server(user)
         ctx["map_server_id"] = first.id if first else ""
         ctx["map_suggested"] = (f"http://{first.rcon_host}:8100"
                                 if first and first.rcon_host else "http://minecraft:8100")
@@ -735,7 +788,7 @@ def map_embed(request: Request, path: str = ""):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        base = request.app.state.service.server_map_url(user)  # barrière STATUS
+        base = service_of(request).server_map_url(user)  # barrière STATUS
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     if not base:
@@ -783,7 +836,7 @@ def action_map_test(request: Request, map_url: str = Form(""), csrf_token: str =
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        ok, detail = request.app.state.service.test_map_url(user, map_url)
+        ok, detail = service_of(request).test_map_url(user, map_url)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     request.session["flash"] = (f"Test réussi : {detail} — la carte peut être activée."
@@ -799,7 +852,7 @@ def action_map_save(request: Request, server_id: str = Form(...),
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.set_server_map_url(user, server_id, map_url)
+        service_of(request).set_server_map_url(user, server_id, map_url)
         request.session["flash"] = ("Carte activée — visible par tous les comptes."
                                     if map_url.strip() else "Carte désactivée.")
     except PermissionDenied as exc:
@@ -817,6 +870,7 @@ def action_server_add(
     rcon_host: str = Form(...),
     rcon_port: str = Form("25575"),
     world_dir: str = Form("world"),
+    rcon_password: str = Form(""),
     csrf_token: str = Form(...),
 ):
     user = _current(request)
@@ -824,20 +878,27 @@ def action_server_add(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        was_empty = not request.app.state.service.servers_list(user)
-        entry = request.app.state.service.add_server(
+        was_empty = not service_of(request).servers_list(user)
+        if rcon_password:
+            _check_rcon_password(rcon_password)
+        entry = service_of(request).add_server(
             user, name, container, rcon_host, int(rcon_port), world_dir)
         if was_empty:
             request.session["flash"] = (
                 f"« {entry.name} » enregistré — redémarrer mc-admin pour le prendre en compte."
             )
         else:
-            request.session["flash"] = (
-                f"« {entry.name} » enregistré — le pilotage de plusieurs serveurs arrive bientôt."
-            )
+            request.app.state.users_store.forget_server(entry.id)
+            if rcon_password:
+                build_rcon_secret(request.app.state.settings, entry.id).set(rcon_password)
+            if request.app.state.registry.register(entry):
+                request.session["flash"] = f"« {entry.name} » ajouté."
+            else:
+                flash_error(request, "Serveur enregistré, mais sa configuration est inutilisable",
+                            code="SRV-08", details="Voir le journal du conteneur mc-admin.")
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
-    except (DomainError, ValueError) as exc:
+    except (DomainError, ValueError, OSError) as exc:
         flash_error(request, "Le serveur n'a pas pu être ajouté", code="SRV-08", details=str(exc))
     return RedirectResponse("/servers", status_code=303)
 
@@ -849,8 +910,8 @@ def mods_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     ctx = _nav_context(request, user, "mods")
     try:
-        ctx["mods"] = request.app.state.service.mods_list(user)
-        ctx["mod_updates"], ctx["mods_checked_at"] = request.app.state.service.mod_updates(user)
+        ctx["mods"] = service_of(request).mods_list(user)
+        ctx["mod_updates"], ctx["mods_checked_at"] = service_of(request).mod_updates(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     ctx["mods_total_bytes"] = sum(m.size_bytes for m in ctx["mods"])
@@ -864,7 +925,7 @@ def game_page(request: Request):
         return RedirectResponse("/login", status_code=303)
     ctx = _nav_context(request, user, "game")
     try:
-        difficulty, gamerules = request.app.state.service.full_game_settings(user)
+        difficulty, gamerules = service_of(request).full_game_settings(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError:
@@ -883,7 +944,7 @@ def vitals_fragment(request: Request):
     user = _current(request)
     if user is None:
         raise HTTPException(status_code=401)
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         status = svc.get_status(user)
     except PermissionDenied as exc:
@@ -942,7 +1003,7 @@ def watch_page(request: Request):
     user = _current(request)
     if user is None:
         return RedirectResponse("/login", status_code=303)
-    svc = request.app.state.service
+    svc = service_of(request)
     ctx = _nav_context(request, user, "watch")
     try:
         states = {st.name: st for st in svc.infra_status(user)}
@@ -976,7 +1037,7 @@ def action_watch_add(request: Request, name: str = Form(...), csrf_token: str = 
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.watch_container(user, name)
+        service_of(request).watch_container(user, name)
         request.session["flash"] = f"« {name} » est maintenant surveillé (effectif sous ~30 s)."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -992,7 +1053,7 @@ def action_watch_remove(request: Request, name: str = Form(...), csrf_token: str
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.unwatch_container(user, name)
+        service_of(request).unwatch_container(user, name)
         request.session["flash"] = f"« {name} » n'est plus surveillé."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -1007,7 +1068,7 @@ def notifications_page(request: Request):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        channels = request.app.state.service.notification_channels(user)
+        channels = service_of(request).notification_channels(user)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     ctx = _nav_context(request, user, "notifications")
@@ -1093,7 +1154,7 @@ async def action_channel_add(
     if user is None:
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         channel_id = svc.add_notification_channel(
             user, type, label,
@@ -1118,7 +1179,7 @@ def action_detect_chats(request: Request, bot_token: str = Form(""), csrf_token:
     if user is None:
         raise HTTPException(status_code=401)
     _require_csrf(request, csrf_token)
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         svc.notification_channels(user)  # barrière RBAC (SERVER_MANAGE)
     except PermissionDenied as exc:
@@ -1158,7 +1219,7 @@ async def action_channel_update(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.update_notification_channel(
+        service_of(request).update_notification_channel(
             user, channel_id, label=label,
             config={"webhook_url": webhook_url, "bot_token": bot_token, "chat_id": chat_id},
             events=await _events_from_request(request))
@@ -1180,7 +1241,7 @@ def action_channel_event(request: Request, channel_id: str,
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     from domain.services import EVENT_KEYS
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         channel = next((c for c in svc.notification_channels(user) if c["id"] == channel_id), None)
         if channel is None or event not in EVENT_KEYS:
@@ -1204,7 +1265,7 @@ def action_channel_toggle(request: Request, channel_id: str,
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.update_notification_channel(
+        service_of(request).update_notification_channel(
             user, channel_id, enabled=bool(enabled))
         request.session["flash"] = ("Canal réactivé." if enabled else "Canal suspendu.")
     except PermissionDenied as exc:
@@ -1221,7 +1282,7 @@ def action_channel_delete(request: Request, channel_id: str, csrf_token: str = F
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.remove_notification_channel(user, channel_id)
+        service_of(request).remove_notification_channel(user, channel_id)
         request.session["flash"] = "Canal supprimé."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -1236,7 +1297,7 @@ def action_channel_test(request: Request, channel_id: str, csrf_token: str = For
     if user is None:
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
-    svc = request.app.state.service
+    svc = service_of(request)
     try:
         channel = next((c for c in svc.notification_channels(user) if c["id"] == channel_id), None)
     except PermissionDenied as exc:
@@ -1257,13 +1318,13 @@ def performance_page(request: Request):
     if hours == 24:
         range_key = "24h"  # clé inconnue re-normalisée (le service borne aussi)
     try:
-        perf = request.app.state.service.performance_snapshot(user, hours)
+        perf = service_of(request).performance_snapshot(user, hours)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError:
         perf = None  # Prometheus injoignable -> page « indisponible »
     ctx["perf"] = perf
-    thresholds = request.app.state.service.alert_thresholds(user)
+    thresholds = service_of(request).alert_thresholds(user)
     ctx["alert_thresholds"] = thresholds
     # Le graphe passe TOUJOURS par mspt_range (une seule source pour la
     # courbe, MSPT + joueurs sur le même axe) ; les tuiles restent sur le
@@ -1281,8 +1342,8 @@ def performance_page(request: Request):
     ctx["mspt_chart"] = None
     if perf is not None:
         try:
-            serie = request.app.state.service.mspt_range(user, demande_debut, demande_fin)
-            events = request.app.state.service.performance_events(
+            serie = service_of(request).mspt_range(user, demande_debut, demande_fin)
+            events = service_of(request).performance_events(
                 user, datetime.fromtimestamp(serie.start, timezone.utc))
             ctx["mspt_chart"] = _mspt_chart(
                 serie.points, (serie.end - serie.start) / 3600.0, events=events,
@@ -1298,7 +1359,7 @@ def performance_page(request: Request):
     # défilement. Chaque entrée porte une fenêtre prête à ancrer le graphe
     # (l'épisode, plus une marge égale de part et d'autre).
     ralentissements = []
-    for incident, _actions in request.app.state.service.incidents(user):
+    for incident, _actions in service_of(request).incidents(user):
         if incident.kind != "performance":
             continue
         debut_i = incident.started_at.timestamp()
@@ -1316,7 +1377,7 @@ def performance_page(request: Request):
     ctx["ralentissements"] = ralentissements
     ctx["can_spark"] = user.can(Permission.RCON_RAW)
     ctx["can_manage_alerts"] = user.can(Permission.SERVER_MANAGE)
-    ctx["spark_profiles"] = (request.app.state.service.spark_profiles(user)
+    ctx["spark_profiles"] = (service_of(request).spark_profiles(user)
                              if ctx["can_spark"] else [])
     ctx["profiling_seconds"] = request.query_params.get("profiling", "")
     return templates.TemplateResponse(request, "performance.html", ctx)
@@ -1336,7 +1397,7 @@ def mspt_fragment(request: Request):
     user = _current(request)
     if user is None:
         raise HTTPException(status_code=401)
-    svc = request.app.state.service
+    svc = service_of(request)
     maintenant = datetime.now().astimezone().timestamp()
     try:
         demande_debut = float(request.query_params.get("start", ""))
@@ -1406,7 +1467,7 @@ def _incidents_context(request: Request, user) -> dict:
     """Historique des incidents, pour l'onglet de la page Surveillance."""
     ctx: dict = {}
     try:
-        raw = request.app.state.service.incidents(user)
+        raw = service_of(request).incidents(user)
     except PermissionDenied:
         return {"incidents": [], "incidents_ouverts": 0}
     now = datetime.now(timezone.utc)
@@ -1449,7 +1510,7 @@ def action_set_alert_thresholds(
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.set_alert_thresholds(
+        service_of(request).set_alert_thresholds(
             user, mspt_threshold_ms, disk_min_free_gib, mspt_sustained_minutes)
         request.session["flash"] = "Seuils d'alerte mis à jour."
     except PermissionDenied as exc:
@@ -1466,7 +1527,7 @@ def action_spark_start(request: Request, seconds: int = Form(30), csrf_token: st
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.start_spark_profile(user, seconds)
+        service_of(request).start_spark_profile(user, seconds)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:
@@ -1483,7 +1544,7 @@ def action_spark_stop(request: Request, csrf_token: str = Form(...)):
         return RedirectResponse("/login", status_code=303)
     _require_csrf(request, csrf_token)
     try:
-        request.app.state.service.stop_spark_profile(user)
+        service_of(request).stop_spark_profile(user)
         request.session["flash"] = "Profil sauvegardé — le télécharger, puis le déposer sur spark.lucko.me."
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -1498,7 +1559,7 @@ def spark_download(request: Request, filename: str):
     if user is None:
         return RedirectResponse("/login", status_code=303)
     try:
-        path = request.app.state.service.spark_profile_path(user, filename)
+        path = service_of(request).spark_profile_path(user, filename)
     except PermissionDenied as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except DomainError as exc:

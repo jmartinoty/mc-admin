@@ -29,7 +29,7 @@
     <h2>Actions</h2>
     <div class="player-action-list">
       {% if can_kick and summary and summary.online %}
-      <form method="post" action="/actions/kick" class="js-player-dialog"
+      <form method="post" action="{{ base }}/actions/kick" class="js-player-dialog"
             data-dialog="kick" data-player="{{ player_name }}" data-title="Kick {{ player_name }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="redirect_to" value="/players">
@@ -44,7 +44,7 @@
 
       {% if can_whitelist %}
         {% if is_whitelisted %}
-        <form method="post" action="/actions/whitelist/remove" class="js-player-dialog"
+        <form method="post" action="{{ base }}/actions/whitelist/remove" class="js-player-dialog"
               data-dialog="confirm" data-player="{{ player_name }}"
               data-title="Retirer {{ player_name }} de la whitelist">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -53,7 +53,7 @@
           <button type="button" class="small">Retirer de la whitelist</button>
         </form>
         {% else %}
-        <form method="post" action="/actions/whitelist/add">
+        <form method="post" action="{{ base }}/actions/whitelist/add">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="redirect_to" value="/players">
           <input type="hidden" name="player" value="{{ player_name }}">
@@ -64,7 +64,7 @@
 
       {% if can_bans %}
         {% if is_banned %}
-        <form method="post" action="/actions/pardon" class="js-player-dialog"
+        <form method="post" action="{{ base }}/actions/pardon" class="js-player-dialog"
               data-dialog="confirm" data-player="{{ player_name }}"
               data-title="Lever le bannissement de {{ player_name }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -73,7 +73,7 @@
           <button type="button" class="small">Lever le bannissement</button>
         </form>
         {% else %}
-        <form method="post" action="/actions/ban" class="js-player-dialog"
+        <form method="post" action="{{ base }}/actions/ban" class="js-player-dialog"
               data-dialog="ban" data-player="{{ player_name }}" data-title="Bannir {{ player_name }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <input type="hidden" name="redirect_to" value="/players">
@@ -88,7 +88,7 @@
 
     {% if can_op %}
     <div class="player-op-actions">
-      <form method="post" action="/actions/op/add">
+      <form method="post" action="{{ base }}/actions/op/add">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <input type="hidden" name="redirect_to" value="/players">
         <input type="hidden" name="player" value="{{ player_name }}">
@@ -103,7 +103,7 @@
         <button class="small">{{ "Enregistrer" if op_entry else "Passer opérateur" }}</button>
       </form>
       {% if op_entry %}
-      <form method="post" action="/actions/op/remove" class="js-player-dialog"
+      <form method="post" action="{{ base }}/actions/op/remove" class="js-player-dialog"
             data-dialog="confirm" data-player="{{ player_name }}"
             data-title="Retirer OP à {{ player_name }}">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -120,7 +120,7 @@
   {% set panel_mode = true %}
   {% include "partials/player_detail_sections.html" %}
 
-  <a class="player-panel-full-link" href="/players/{{ player_name }}">
+  <a class="player-panel-full-link" href="{{ base }}/players/{{ player_name }}">
     Ouvrir la fiche complète
     <span aria-hidden="true">→</span>
   </a>

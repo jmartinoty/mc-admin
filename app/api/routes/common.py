@@ -15,10 +15,17 @@ from fastapi.templating import Jinja2Templates
 
 from api.activity import activity_payload
 from api.security import csrf_ok, new_csrf_token
+from api.server_scope import server_prefix, service_of
 from config import APP_VERSION
 from domain.model import Permission
+from domain.rbac import server_roles, user_on_server
 
-templates = Jinja2Templates(directory=str(Path(__file__).parent.parent / "templates"))
+# `base` : préfixe du serveur affiché (« » pour le principal, « /s/<id> »
+# sinon), à mettre devant tout lien vers une page DE SERVEUR.
+templates = Jinja2Templates(
+    directory=str(Path(__file__).parent.parent / "templates"),
+    context_processors=[lambda request: {"base": server_prefix(request)}],
+)
 templates.env.globals["app_version"] = APP_VERSION
 
 
@@ -63,10 +70,13 @@ templates.env.globals["metric_display"] = metric_display
 # libres (roles.yml) : un rôle maison s'affiche tel qu'il a été nommé, jamais
 # traduit de force.
 ROLE_LABELS = {
+    "none": "Aucun accès",
+    "server_owner": "Responsable du serveur",
     "owner": "Propriétaire",
     "admin": "Administrateur",
     "moderator": "Modérateur",
     "viewer": "Observateur",
+    "custom": "Droits sur mesure",
 }
 
 
@@ -75,6 +85,37 @@ def role_label(name: str) -> str:
 
 
 templates.env.globals["role_label"] = role_label
+
+# Droits proposés dans un rôle composé, en langage d'utilisateur. STATUS est
+# toujours compris ; les droits réservés n'y sont pas (cf. rbac.GRANTABLE).
+PERMISSION_GROUPS = (
+    ("Joueurs", (
+        ("KICK", "Exclure un joueur"),
+        ("BAN_MANAGE", "Bannir et lever un ban"),
+        ("WHITELIST_MANAGE", "Gérer la whitelist"),
+        ("OP_MANAGE", "Nommer des opérateurs (tous les pouvoirs en jeu)"),
+    )),
+    ("Serveur", (
+        ("START", "Démarrer"),
+        ("RESTART", "Redémarrer"),
+        ("STOP", "Arrêter"),
+        ("MAINTENANCE", "Mettre en maintenance"),
+        ("UPDATE", "Mettre à jour Minecraft"),
+        ("GAME_SETTINGS", "Régler le jeu (difficulté, règles, météo)"),
+    )),
+    ("Sauvegardes", (
+        ("BACKUP_TRIGGER", "Voir et lancer une sauvegarde"),
+        ("BACKUP_DOWNLOAD", "Télécharger une sauvegarde"),
+        ("BACKUP_MANAGE", "Régler les sauvegardes automatiques"),
+        ("BACKUP_RETENTION", "Régler la durée de conservation"),
+        ("BACKUP_RESTORE", "Restaurer (écrase le monde)"),
+    )),
+    ("Consultation", (
+        ("LOGS_VIEW", "Lire les logs du serveur"),
+        ("AUDIT_VIEW", "Lire le journal des actions"),
+    )),
+)
+PERMISSION_LABELS = {key: label for _, items in PERMISSION_GROUPS for key, label in items}
 
 # Notes de release (bandeau MAJ) : Markdown GitHub -> HTML sûr et lisible.
 from api.release_notes import render_release_notes  # noqa: E402 — après l'env Jinja
@@ -150,6 +191,49 @@ def _register_session(request: Request, username: str) -> None:
 
 
 def _current(request: Request):
+    """Compte connecté, ou None. 404 si l'adresse vise un serveur inconnu ou
+    interdit : les deux cas se ressemblent, pour ne pas révéler son existence.
+
+    Le compte renvoyé porte le rôle qu'il a SUR LE SERVEUR VISÉ : routes,
+    gabarits et AdminService appliquent donc leurs contrôles habituels, sans
+    savoir qu'il existe plusieurs serveurs. L'accès est relu à chaque requête,
+    un retrait est immédiat."""
+    user = _session_user(request)
+    server_id = request.scope.get("mc_server")
+    if user is None or server_id is None:
+        return user
+    scoped = account_on(request, user, server_id)
+    if scoped is None:
+        raise HTTPException(status_code=404, detail="serveur inconnu")
+    service_of(request)
+    return scoped
+
+
+def account_on(request: Request, account, server_id: str):
+    """`account` avec son rôle sur un serveur supplémentaire, None sans accès."""
+    state = request.app.state
+    return user_on_server(
+        account, state.users_store.server_access(account.username).get(server_id),
+        server_roles(state.roles))
+
+
+def accessible_servers(request: Request, account) -> list[dict]:
+    """Serveurs que ce compte peut ouvrir, avec son rôle sur chacun."""
+    registry = request.app.state.registry
+    servers = []
+    if account.can(Permission.STATUS):
+        own = request.app.state.service.own_server(account)
+        servers.append({"id": registry.main_id, "url": "/", "role": account.role.name,
+                        "name": own.name if own else "Serveur principal"})
+    for server_id in registry.extra_ids():
+        scoped = account_on(request, account, server_id)
+        if scoped is not None:
+            servers.append({"id": server_id, "url": f"/s/{server_id}/",
+                            "role": scoped.role.name, "name": registry.name(server_id)})
+    return servers
+
+
+def _session_user(request: Request):
     username = request.session.get("user")
     if not username:
         return None
@@ -174,6 +258,12 @@ def _current(request: Request):
         # pour contourner la révocation.
         _register_session(request, username)
     return user
+
+
+def is_main_server(request: Request) -> bool:
+    """Le serveur principal seul a les outils de sauvegarde, de restauration et
+    de maintenance (conteneurs one-shot montés sur ses fichiers)."""
+    return request.scope.get("mc_server") is None
 
 
 def _csrf(request: Request) -> str:
@@ -237,8 +327,21 @@ def _nav_context(request: Request, user, active: str) -> dict:
         user.can(Permission.BACKUP_TRIGGER)
         or user.can(Permission.RESTART)
     )
+    # Sélecteur : seulement s'il y a un choix à faire.
+    server_choices, server_name = [], ""
+    registry = request.app.state.registry
+    # Le compte lui-même, pas `user` : celui-ci porte le rôle du serveur affiché.
+    account = request.app.state.users.get(user.username, user)
+    if registry.extra_ids():
+        current_id = request.scope.get("mc_server") or registry.main_id
+        servers = accessible_servers(request, account)
+        server_name = next((s["name"] for s in servers if s["id"] == current_id), "")
+        if len(servers) > 1 or not account.can(Permission.STATUS):
+            server_choices = [{**s, "current": s["id"] == current_id} for s in servers]
     return {
         "user": user,
+        "server_choices": server_choices,
+        "server_name": server_name,
         "display_name": request.app.state.display_names.get(user.username) or user.username,
         "current_path": request.url.path,
         "csrf_token": _csrf(request),
@@ -249,8 +352,10 @@ def _nav_context(request: Request, user, active: str) -> dict:
         "activity": activity_payload(request, user) if activity_enabled else None,
         # L'entrée « Carte » n'apparaît que si une URL est configurée (page
         # Serveurs) — lecture par page rendue, servers.json est petit et local.
-        "map_url": (request.app.state.service.server_map_url(user)
+        "map_url": (service_of(request).server_map_url(user)
                     if user.can(Permission.STATUS) else ""),
+        # Surveillance : page de l'application, au titre du serveur principal.
+        "can_watch": account.can(Permission.STATUS),
         "can_players": user.can(Permission.STATUS),
         "can_whitelist": user.can(Permission.WHITELIST_MANAGE),
         "can_op": user.can(Permission.OP_MANAGE),

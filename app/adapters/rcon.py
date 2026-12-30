@@ -132,14 +132,17 @@ def parse_player_list(output: str) -> list[Player]:
 
 
 class RconGame:
-    def __init__(self, host: str, port: int, password: str, connect=None) -> None:
+    def __init__(self, host: str, port: int, password, connect=None) -> None:
+        # `password` : texte, ou fonction relue à chaque connexion (serveurs
+        # supplémentaires, dont le mot de passe peut changer dans l'UI).
         self._host = host
         self._port = int(port)
         self._password = password
         self._connect = connect or self._default_connect
 
     def _default_connect(self) -> RconConnection:
-        return RconConnection(self._host, self._port, self._password)
+        password = self._password() if callable(self._password) else self._password
+        return RconConnection(self._host, self._port, password)
 
     def _command(self, command: str) -> str:
         try:

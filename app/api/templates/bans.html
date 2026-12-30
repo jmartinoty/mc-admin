@@ -27,7 +27,7 @@
               {% endif %}
             </td>
             <td>
-              <form method="post" action="/actions/pardon" class="js-confirm-form" data-confirm="Lever le bannissement de {{ b.player }} ?">
+              <form method="post" action="{{ base }}/actions/pardon" class="js-confirm-form" data-confirm="Lever le bannissement de {{ b.player }} ?">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <input type="hidden" name="player" value="{{ b.player }}">
                 <button class="link">lever</button>
@@ -41,7 +41,7 @@
     {% else %}
     <p class="muted">Aucun joueur banni.</p>
     {% endif %}
-    <form method="post" action="/actions/ban" class="js-confirm-form inline addform" data-confirm="Bannir ce joueur ?">
+    <form method="post" action="{{ base }}/actions/ban" class="js-confirm-form inline addform" data-confirm="Bannir ce joueur ?">
       <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
       <input name="player" placeholder="Pseudo Minecraft" required
              pattern="[A-Za-z0-9_]{3,16}" title="3 à 16 caractères : lettres, chiffres, _">
